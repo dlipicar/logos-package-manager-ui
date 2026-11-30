@@ -655,6 +655,7 @@ LogosTable {
         // about whether the action is reachable.
         id: uninstallButtonComponent
         Item {
+            objectName: "pmui.rowUninstall"
             visible: PackageRows.canUninstall(rowItem)
             LogosIconButton {
                 anchors.centerIn: parent
