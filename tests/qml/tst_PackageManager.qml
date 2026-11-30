@@ -6,6 +6,7 @@ import Logos.PackageManagerUi 1.0
 import PmuiFakes
 
 import "../../src/qml"
+import "../../src/qml/Installer/Types.js" as T
 import "FitChecks.js" as FitChecks
 
 // The Package Manager on the design system, from a phone to a desktop, as
@@ -599,6 +600,117 @@ TestCase {
                                         installedVersion: "0.4.2", rowAction: PackageManagerUi.NoOp })
         compare(card.details.installStatus, PackageManagerUi.Installed)
         verify(find(view, "pmui.DetailsPanel.uninstall").visible, "the user's now: it can go again")
+    }
+
+    // The removal stages, with their words.
+    readonly property var removalStages: [[T.InstallStage.UninstallQueued, "Uninstall queued"],
+                                          [T.InstallStage.Uninstalling, "Uninstalling…"]]
+
+    // An uninstall approved for its turn, then being removed (basecamp#593):
+    // the action says so and can't run, its help names no version to move to,
+    // and Uninstall isn't offered again. Nothing said so, so the click seemed
+    // to do nothing.
+    function test_an_uninstall_says_queued_then_uninstalling() {
+        const view = makeView(390)
+        openDetails(view, "chat_ui")
+        const pill = find(view, "pmui.DetailsPanel.action")
+        const help = find(view, "pmui.DetailsPanel.actionHelp")
+        compare(pill.action, PackageManagerUi.Upgrade)
+        verify(pill.runnable)
+        compare(help.text, "v0.3.1 → v0.4.0")
+        for (const [stage, word] of removalStages) {
+            backend.setRow("chat_ui", { installStage: stage })
+            compare(pill.contentItem.text, word)
+            verify(!pill.runnable, word)
+            verify(!help.visible, word)
+            verify(!find(view, "pmui.DetailsPanel.uninstall").visible, word)
+            mouseClick(pill)
+            compare(backend.confirms.length, 0, word)
+        }
+    }
+
+    // An approved uninstall called off, or one that fails, leaves the package
+    // as it was, and its actions; one that's done leaves it to install.
+    function test_the_details_after_an_uninstall() {
+        const view = makeView(390)
+        openDetails(view, "chat_ui")
+        const pill = find(view, "pmui.DetailsPanel.action")
+        backend.setRow("chat_ui", { installStage: T.InstallStage.Uninstalling })
+        verify(!pill.runnable)
+        verify(!find(view, "pmui.DetailsPanel.uninstall").visible)
+        backend.setRow("chat_ui", { installStage: T.InstallStage.None })
+        compare(pill.contentItem.text, "Upgrade")
+        verify(pill.runnable)
+        compare(find(view, "pmui.DetailsPanel.actionHelp").text, "v0.3.1 → v0.4.0")
+        verify(find(view, "pmui.DetailsPanel.uninstall").visible, "still installed")
+        backend.setRow("chat_ui", { installStage: T.InstallStage.Uninstalling })
+        backend.setRow("chat_ui", { installStage: T.InstallStage.None, installedVersion: "",
+                                    installStatus: PackageManagerUi.NotInstalled,
+                                    rowAction: PackageManagerUi.Install })
+        compare(pill.contentItem.text, "Install")
+        verify(pill.runnable)
+        verify(!find(view, "pmui.DetailsPanel.uninstall").visible, "gone")
+    }
+
+    // `name`'s row in the table, scrolled into view, and in it `part`. Found
+    // again for every look, as a row can be made anew.
+    function rowPart(view, name, part) {
+        const rows = find(view, "pmui.packageList").view
+        const index = backend.shown.findIndex(r => r.name === name)
+        verify(index >= 0, name + " is listed")
+        rows.positionViewAtIndex(index, ListView.Contain)
+        let row = null
+        tryVerify(() => (row = rows.itemAtIndex(index)) !== null, 2000, "a row for " + name)
+        const item = findChild(row, part)
+        verify(item, part + " in " + name + "'s row")
+        return item
+    }
+
+    // The table's trash, as the details' Uninstall: not while an approved
+    // uninstall waits or runs, and back if it's called off or fails; gone
+    // with the package. Another package's stays.
+    function test_the_trash_waits_out_an_approved_uninstall() {
+        const view = makeView(1280)
+        verify(!find(view, "pmui.packageList").showingCards)
+        verify(rowPart(view, "chat_ui", "pmui.rowUninstall").visible)
+        for (const [stage, word] of removalStages) {
+            backend.setRow("chat_ui", { installStage: stage })
+            verify(!rowPart(view, "chat_ui", "pmui.rowUninstall").visible, word)
+            const pill = rowPart(view, "chat_ui", "pmui.ActionPill")
+            compare(pill.contentItem.text, word)
+            verify(!pill.runnable, word)
+            verify(rowPart(view, "waku_module", "pmui.rowUninstall").visible, word + ": another's stays")
+        }
+        backend.setRow("chat_ui", { installStage: T.InstallStage.None })
+        verify(rowPart(view, "chat_ui", "pmui.rowUninstall").visible, "still installed")
+        verify(rowPart(view, "chat_ui", "pmui.ActionPill").runnable)
+        backend.setRow("chat_ui", { installStage: T.InstallStage.Uninstalling })
+        backend.setRow("chat_ui", { installStage: T.InstallStage.None, installedVersion: "",
+                                    installStatus: PackageManagerUi.NotInstalled,
+                                    rowAction: PackageManagerUi.Install })
+        verify(!rowPart(view, "chat_ui", "pmui.rowUninstall").visible, "gone")
+        compare(rowPart(view, "chat_ui", "pmui.ActionPill").contentItem.text, "Install")
+    }
+
+    // A card's ⋯, open since before, offers no second uninstall once one is
+    // approved; it does again if that's called off or fails.
+    function test_a_cards_menu_offers_no_second_uninstall() {
+        const view = makeView(390)
+        const card = cardFor(view, "chat_ui")
+        mouseClick(card.menuButtonItem)
+        tryCompare(card.menu, "opened", true)
+        // Until laid out, the menu's items sit on top of each other.
+        waitForRendering(testCase)
+        const uninstall = findChild(card.menu, "pmui.cardMenu.uninstall")
+        verify(uninstall.visible)
+        for (const [stage, word] of removalStages) {
+            backend.setRow("chat_ui", { installStage: stage })
+            verify(!uninstall.visible, word)
+            compare(card.cardAction.contentItem.text, word)
+            verify(!card.cardAction.runnable, word)
+        }
+        backend.setRow("chat_ui", { installStage: T.InstallStage.None })
+        verify(uninstall.visible, "still installed")
     }
 
     // ── Loading ──

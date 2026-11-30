@@ -24,6 +24,8 @@ import "../Installer/Stages.js" as Stages
 //     The transient state isn't a RowAction value.
 //   * `rowAction === NotAvailable` → not clickable, tooltip carries the
 //     specific notAvailableReason.
+//   * an uninstall approved (`installStage` UninstallQueued, then
+//     Uninstalling) → the pill names it and isn't clickable.
 //
 // `NoOp` is the terminal "installed and matches selected" state — non-
 // clickable, label "Installed", muted styling so it doesn't draw the
@@ -49,7 +51,10 @@ Control {
     readonly property bool installing: installStatus === PackageManagerUi.Installing
     // Waiting behind another install: nothing of its own has started.
     readonly property bool queued: installing && !!modelData && modelData.queued === true
-    readonly property bool runnable: !installing
+    // An uninstall approved, waiting its turn or being removed.
+    readonly property int stage: modelData ? (modelData.installStage | 0) : 0
+    readonly property bool removing: !installing && Stages.removing(stage)
+    readonly property bool runnable: !installing && !removing
                                       && action !== PackageManagerUi.NoOp
                                       && action !== PackageManagerUi.NotAvailable
     readonly property real downloadReceived: modelData ? (modelData.downloadReceived || 0) : 0
@@ -69,8 +74,9 @@ Control {
     readonly property bool indeterminateProgress:
         installing && !downloadDone && (downloadReceived <= 0 || downloadTotal <= 0)
     // The tooltip's text, for a place that shows it without hovering: what
-    // clicking would change, or why it can't run.
-    readonly property string helpText: d.tooltipText(modelData, action)
+    // clicking would change, or why it can't run. None while it is removed:
+    // the version it would move to isn't coming.
+    readonly property string helpText: removing ? "" : d.tooltipText(modelData, action)
 
     QtObject {
         id: d
@@ -82,6 +88,8 @@ Control {
                 return Stages.progressWord({ queued: root.queued, transport: root.transport,
                                              received: root.downloadReceived,
                                              total: root.downloadTotal })
+            if (root.removing)
+                return Stages.stageWord(root.stage)
             // Verb only. The version it would install is one hover away in
             // the tooltip, and the Installed / Available columns carry the
             // pair inline — putting it on the pill too was a third copy.

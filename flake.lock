@@ -16,11 +16,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795814311,
-        "narHash": "sha256-C6pg0YOn1+Ey29QScPpUCHyH07FOohodvxBnpSWr1lg=",
+        "lastModified": 1796061589,
+        "narHash": "sha256-TqBq6YRlnV3RgeV+a37aOzasWe3FhlERlJ5C1wx1/r4=",
         "owner": "logos-co",
         "repo": "basecamp-installer-common",
-        "rev": "3f8f1f35bfb6d712cf750d8a7e2cb6e1214e9748",
+        "rev": "bd00a22e549a1bac940ee5e3c3b4830f1ad09774",
         "type": "github"
       },
       "original": {
