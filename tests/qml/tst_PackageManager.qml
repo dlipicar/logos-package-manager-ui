@@ -6,6 +6,7 @@ import Logos.PackageManagerUi 1.0
 import PmuiFakes
 
 import "../../src/qml"
+import "../../src/qml/Installer/Types.js" as T
 import "FitChecks.js" as FitChecks
 
 // The Package Manager on the design system, from a phone to a desktop, as
@@ -599,6 +600,21 @@ TestCase {
                                         installedVersion: "0.4.2", rowAction: PackageManagerUi.NoOp })
         compare(card.details.installStatus, PackageManagerUi.Installed)
         verify(find(view, "pmui.DetailsPanel.uninstall").visible, "the user's now: it can go again")
+    }
+
+    // An uninstall approved for its turn, then being removed (basecamp#593):
+    // the action says so and can't run, and Uninstall isn't offered again.
+    // Nothing said so, so the click seemed to do nothing.
+    function test_an_uninstall_says_queued_then_uninstalling() {
+        const view = makeView(390)
+        openDetails(view, "waku_module")
+        const pill = find(view, "pmui.DetailsPanel.action")
+        backend.setRow("waku_module", { installStage: T.InstallStage.UninstallQueued })
+        compare(pill.contentItem.text, "Uninstall queued")
+        verify(!pill.runnable)
+        verify(!find(view, "pmui.DetailsPanel.uninstall").visible)
+        backend.setRow("waku_module", { installStage: T.InstallStage.Uninstalling })
+        compare(pill.contentItem.text, "Uninstalling…")
     }
 
     // ── Loading ──

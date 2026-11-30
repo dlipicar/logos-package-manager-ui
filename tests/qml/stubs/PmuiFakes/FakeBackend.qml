@@ -36,6 +36,7 @@ QtObject {
       "version": "0.4.2",
       "installedVersion": "0.4.2",
       "installStatus": 2,
+      "installStage": 0,
       "installType": "user",
       "rowAction": 6,
       "size": 5300000,

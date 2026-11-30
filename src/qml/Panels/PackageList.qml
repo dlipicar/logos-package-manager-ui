@@ -8,6 +8,7 @@ import Logos.PackageManagerUi 1.0
 import Controls
 
 import "PackageRows.js" as PackageRows
+import "../Installer/Availability.js" as Availability
 import "../Installer/Downloads.js" as Downloads
 import "../Installer/Stages.js" as Stages
 
@@ -395,13 +396,7 @@ LogosTable {
             }
 
             function sourceNames() {
-                const names = shownSources().map(source => sourceName(source))
-
-                if (names.length < 2) {
-                    return names.join("")
-                }
-
-                return qsTr("%1 and %2").arg(names.slice(0, -1).join(", ")).arg(names[names.length - 1])
+                return Availability.listed(shownSources().map(source => sourceName(source)))
             }
 
             Row {
