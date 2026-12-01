@@ -9,6 +9,8 @@ import Logos.PackageManagerUi 1.0
 
 import Controls
 
+import "../Installer/Availability.js" as Availability
+import "../Installer/Stages.js" as Stages
 import "PackageRows.js" as PackageRows
 
 // Right-side details panel
@@ -41,6 +43,17 @@ Rectangle {
         // another, which no live fixture catalog produces — clicking a row can
         // never reach it.
         objectName: "pmui.DetailsPanel.formatter"
+
+        // The live row's, else what the details were read with.
+        readonly property var shown: root.row || root.details || ({})
+        readonly property var blockedBy: Array.from(shown.blockedBy || [])
+        // As its pill: what is under way says so instead.
+        readonly property bool blocked: blockedBy.length > 0
+            && (shown.installStatus | 0) !== PackageManagerUi.Installing
+            && !Stages.removing(shown.installStage | 0)
+            && (shown.rowAction | 0) !== PackageManagerUi.NoOp
+            && (shown.rowAction | 0) !== PackageManagerUi.NotAvailable
+            && (shown.rowAction | 0) !== PackageManagerUi.Retry
 
 
         function formatDetails(detail) {
@@ -149,6 +162,17 @@ Rectangle {
             }
         }
 
+        // ─── Why it can't be installed: first, not under its facts ───
+        LogosNotice {
+            objectName: "pmui.DetailsPanel.blocked"
+            Layout.fillWidth: true
+            shown: d.blocked
+            severity: LogosNotice.Warning
+            message: Availability.blockedText(d.blockedBy)
+            // A long range has no spaces to break at.
+            messageItem.wrapMode: TextEdit.Wrap
+        }
+
         // ─── Body: scrollable formatted text ───
         ScrollView {
             Layout.fillWidth: true
@@ -157,6 +181,7 @@ Rectangle {
             clip: true
 
             LogosSelectableText {
+                objectName: "pmui.DetailsPanel.text"
                 width: parent.width
                 text: d.formatDetails(root.details)
                 font.pixelSize: Theme.typography.primaryText
@@ -212,7 +237,8 @@ Rectangle {
                 LogosText {
                     objectName: "pmui.DetailsPanel.actionHelp"
                     Layout.fillWidth: true
-                    visible: text.length > 0
+                    // Why it can't run is said above.
+                    visible: text.length > 0 && !d.blocked
                     text: pill.helpText
                     color: Theme.palette.textTertiary
                     font.pixelSize: Theme.typography.secondaryText

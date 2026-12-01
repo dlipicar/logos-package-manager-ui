@@ -17,13 +17,17 @@ import "../Installer/Stages.js" as Stages
 // `actionRequested(rowAction)` so the caller can dispatch the matching
 // backend slot. The words are the shared installer words (Installer/).
 //
-// Two states are computed independently of `rowAction`:
+// What it shows besides the action:
 //   * `installStatus === Installing` → the pill names the stage (Queued,
 //     Finding peers…, Downloading…, bytes, Installing…) and stops being
 //     clickable, regardless of what action would otherwise be runnable.
 //     The transient state isn't a RowAction value.
 //   * `rowAction === NotAvailable` → not clickable, tooltip carries the
 //     specific notAvailableReason.
+//   * the selected version can't be planned (`blockedBy`: a package it needs
+//     can't be had) → names the action it can't take ("Can't upgrade"), not
+//     clickable, tooltip says why (basecamp#595). A failure comes first: its
+//     Retry and error, as App Manager shows them.
 //   * an uninstall approved (`installStage` UninstallQueued, then
 //     Uninstalling) → the pill names it and isn't clickable.
 //
@@ -54,7 +58,13 @@ Control {
     // An uninstall approved, waiting its turn or being removed.
     readonly property int stage: modelData ? (modelData.installStage | 0) : 0
     readonly property bool removing: !installing && Stages.removing(stage)
-    readonly property bool runnable: !installing && !removing
+    // What keeps the selected version from being planned.
+    readonly property var blockedBy: modelData && modelData.blockedBy ? Array.from(modelData.blockedBy) : []
+    readonly property bool blocked: !installing && !removing && blockedBy.length > 0
+                                    && action !== PackageManagerUi.NoOp
+                                    && action !== PackageManagerUi.NotAvailable
+                                    && action !== PackageManagerUi.Retry
+    readonly property bool runnable: !installing && !removing && !blocked
                                       && action !== PackageManagerUi.NoOp
                                       && action !== PackageManagerUi.NotAvailable
     readonly property real downloadReceived: modelData ? (modelData.downloadReceived || 0) : 0
@@ -90,6 +100,8 @@ Control {
                                              total: root.downloadTotal })
             if (root.removing)
                 return Stages.stageWord(root.stage)
+            if (root.blocked)
+                return Stages.blockedWord(a)
             // Verb only. The version it would install is one hover away in
             // the tooltip, and the Installed / Available columns carry the
             // pair inline — putting it on the pill too was a third copy.
@@ -119,6 +131,8 @@ Control {
             if (!r) return ""
             if (a === PackageManagerUi.NotAvailable)
                 return Availability.notAvailableText(r.notAvailableReason | 0, root.hostVariant)
+            if (root.blocked)
+                return Availability.blockedText(root.blockedBy)
             const transition = Stages.transitionText(r.installedVersion, r.version)
             if (a === PackageManagerUi.Retry)
                 return r.errorMessage || transition
