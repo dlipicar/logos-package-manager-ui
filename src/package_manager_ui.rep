@@ -109,6 +109,7 @@ class PackageManagerUi
     PROP(QString hostVariant READONLY)
     PROP(int repositoryCount READONLY)
     PROP(QVariantMap repositoryLabels READONLY)
+    PROP(QVariantMap repositoryIndexSources READONLY)
     PROP(QString sortRole)
     PROP(int sortOrder)
 

@@ -365,6 +365,26 @@ QVariantMap Packages::repositoryLabels() const
     return m_catalog ? m_catalog->repositoryLabels() : QVariantMap{};
 }
 
+QVariantMap Packages::repositoryIndexSources() const
+{
+    QVariantMap sources;
+
+    if (!m_catalog) {
+        return sources;
+    }
+
+    for (const QVariant& v : m_catalog->repositories()) {
+        const QVariantMap r = v.toMap();
+
+        sources.insert(r.value(QStringLiteral("url")).toString(), QVariantMap{
+            {QStringLiteral("source"), r.value(QStringLiteral("indexSource")).toString()},
+            {QStringLiteral("fallbackError"), r.value(QStringLiteral("indexFallbackError")).toString()},
+        });
+    }
+
+    return sources;
+}
+
 bool Packages::busy() const
 {
     return m_installer && m_installer->isBusy();
