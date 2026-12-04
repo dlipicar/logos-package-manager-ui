@@ -18,7 +18,7 @@
     logos-module-builder.url = "github:logos-co/logos-module-builder";
 
     package_manager.url = "github:logos-co/logos-package-manager-module";
-    package_downloader.url = "github:logos-co/logos-package-downloader-module";
+    package_downloader.url = "github:logos-co/logos-package-downloader-module/feat/storage-name-resolve";
 
     # Headers only: <logos/semver.hpp>, the version order the library's row
     # rules use. Nothing here links liblgx, so this drags in no
@@ -29,7 +29,7 @@
     # installer apps share. src/qml/Installer is a copy of its JavaScript; the
     # shared-installer-words check keeps it this revision.
     basecamp-installer-common = {
-      url = "github:logos-co/basecamp-installer-common";
+      url = "github:logos-co/basecamp-installer-common/feat/index-source";
       inputs.logos-nix.follows = "logos-module-builder/logos-nix";
       inputs.logos-package.follows = "logos-package";
     };

@@ -16,15 +16,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1796328618,
-        "narHash": "sha256-vKUqQFa12oRyL1djCC/G13LwpNCf4Sw1/52dLyWdhEE=",
+        "lastModified": 1796395427,
+        "narHash": "sha256-Q9miu5yAzmuY47MeqCAJ/+8Q8IH6Dwx+/3/IW1fOd9M=",
         "owner": "logos-co",
         "repo": "basecamp-installer-common",
-        "rev": "2d471bfa94e1f4a82e48cb4f568c627563c8942e",
+        "rev": "5a37353967e3d6d5db9624bea9134eaf88e0ff67",
         "type": "github"
       },
       "original": {
         "owner": "logos-co",
+        "ref": "feat/index-source",
         "repo": "basecamp-installer-common",
         "type": "github"
       }
@@ -3021,15 +3022,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1793790427,
-        "narHash": "sha256-zvK7xPlvQN0wDKWnJmaNhXuJuhQ8qitCRzcuOh3JfmA=",
+        "lastModified": 1796393078,
+        "narHash": "sha256-YPPO2xWdEP2BneDBToqKwIoSLDJvEe7Dn6z7WvfNMac=",
         "owner": "logos-co",
         "repo": "logos-package-downloader",
-        "rev": "5c9ed0fb97b4e6c3bc3d71e45ff419d4ea03b41f",
+        "rev": "d6b49a38db5239fd525dac2e1fc4a1fe7d66b9a6",
         "type": "github"
       },
       "original": {
         "owner": "logos-co",
+        "ref": "feat/index-urls",
         "repo": "logos-package-downloader",
         "type": "github"
       }
@@ -4529,18 +4531,15 @@
         "nixpkgs-windows": "nixpkgs-windows_40"
       },
       "locked": {
-        "lastModified": 1791033757,
-        "narHash": "sha256-Vj89qnnSFvPaROHJ44VBSg9vF+amjPfaNLg82yuisMw=",
-        "ref": "refs/tags/v0.5.3",
-        "rev": "56854f4ebce0cfe68e3557d1be21b758ac62ae0c",
-        "revCount": 996,
-        "submodules": true,
+        "lastModified": 1795544968,
+        "narHash": "sha256-qiidKRqk5V0K7ozFwe1j0xVLXPsDDJbwH89EaYH1wcM=",
+        "ref": "feat/naming-service",
+        "rev": "73e8c724302936d227ad3770e36d7a3d56ad38f4",
+        "revCount": 1104,
         "type": "git",
         "url": "https://github.com/logos-storage/logos-storage-nim"
       },
       "original": {
-        "ref": "refs/tags/v0.5.3",
-        "submodules": true,
         "type": "git",
         "url": "https://github.com/logos-storage/logos-storage-nim"
       }
@@ -7787,15 +7786,16 @@
         "storage_module": "storage_module"
       },
       "locked": {
-        "lastModified": 1793810714,
-        "narHash": "sha256-TN4zQxG6K0n1ag4c4GaUuUh+Shs2801c+F6JbBjOetY=",
+        "lastModified": 1796397374,
+        "narHash": "sha256-pmVoDnsH+H3PR8hUzrPIj3Y23nIyG+U9p5esIZliiEA=",
         "owner": "logos-co",
         "repo": "logos-package-downloader-module",
-        "rev": "1999184e5c1a40fe27657ce8068375c7a70f0840",
+        "rev": "d10fe00f68d9b73449c9b0457b28320e6a57fa9b",
         "type": "github"
       },
       "original": {
         "owner": "logos-co",
+        "ref": "feat/storage-name-resolve",
         "repo": "logos-package-downloader-module",
         "type": "github"
       }
@@ -7903,16 +7903,16 @@
         "logos-storage": "logos-storage"
       },
       "locked": {
-        "lastModified": 1791039176,
-        "narHash": "sha256-NSJrn8aR9fYKcNJjujXhIPTQNkJx+K4QGfZOfIH8qNs=",
+        "lastModified": 1795577026,
+        "narHash": "sha256-+eMmmXUo8ae0H/KMcu66Bg5r/f8CLGyKSHGfei6zmO0=",
         "owner": "logos-co",
         "repo": "logos-storage-module",
-        "rev": "7548f41ae189917d58c37f0fb6d3a2700b99f59b",
+        "rev": "13d305d6d647034947a08917f8909ca8933d7639",
         "type": "github"
       },
       "original": {
         "owner": "logos-co",
-        "ref": "v3.0.2",
+        "ref": "feat/naming-service",
         "repo": "logos-storage-module",
         "type": "github"
       }
