@@ -17,6 +17,9 @@ LogosTable {
     // Sections group on the repo URL, which is unique but unreadable;
     // this maps it back to something human for the header.
     property var repositoryLabels: ({})
+    // sourceKey → { source, fallbackError }: the source of the repository's
+    // index, "logos" or "http". The section header shows it as an icon.
+    property var repositoryIndexSources: ({})
 
     signal detailsRequested(int index)
     signal selectionToggled(int index, bool checked)
@@ -520,6 +523,8 @@ LogosTable {
             required property string section
             readonly property string label:
                 root.repositoryLabels[section] || qsTr("(unresolved repository)")
+            readonly property var indexSource: root.repositoryIndexSources[section] || ({})
+            readonly property string fallbackError: indexSource.fallbackError || ""
 
             width: ListView.view ? ListView.view.width : 0
             height: 32
@@ -534,16 +539,53 @@ LogosTable {
             }
 
             LogosText {
+                id: sectionLabel
                 anchors.left: parent.left
                 anchors.leftMargin: 16
-                anchors.right: parent.right
-                anchors.rightMargin: 16
                 anchors.verticalCenter: parent.verticalCenter
+                // The icon comes right after the name. A long name is cut so the icon stays visible.
+                width: Math.min(implicitWidth,
+                                parent.width - 32
+                                - (indexMark.visible ? indexMark.width + Theme.spacing.small : 0))
                 text: sectionHeader.label
                 elide: Text.ElideRight
                 color: Theme.palette.textSecondary
                 font.pixelSize: Theme.typography.secondaryText
                 font.weight: Theme.typography.weightBold
+            }
+
+            // The same icons as the Source column of the packages.
+            Item {
+                id: indexMark
+                readonly property string source: sectionHeader.indexSource.source || ""
+                anchors.left: sectionLabel.right
+                anchors.leftMargin: Theme.spacing.small
+                anchors.verticalCenter: parent.verticalCenter
+                width: 16
+                height: 16
+                visible: source !== ""
+
+                Image {
+                    anchors.fill: parent
+                    visible: indexMark.source === "logos"
+                    sourceSize: Qt.size(16, 16)
+                    source: visible ? LogosIcons.logosStorage : ""
+                }
+                LogosIcon {
+                    anchors.fill: parent
+                    visible: indexMark.source === "http"
+                    color: Theme.palette.textSecondary
+                    source: LogosIcons.github
+                }
+                HoverHandler { id: indexMarkHover }
+                LogosToolTip {
+                    text: indexMark.source === "logos" ? qsTr("Index from Storage")
+                        : sectionHeader.fallbackError !== ""
+                        ? qsTr("Index from GitHub. Storage failed: %1").arg(sectionHeader.fallbackError)
+                        : qsTr("Index from GitHub")
+                    placement: LogosToolTip.Top
+                    visible: indexMarkHover.hovered
+                }
             }
         }
     }

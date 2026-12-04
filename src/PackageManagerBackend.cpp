@@ -556,6 +556,15 @@ void PackageManagerBackend::loadCatalog(int currentGeneration)
         if (!self || self->m_reloadGeneration != currentGeneration) return;
 
         LogosModules& logos2 = self->modules();
+
+        // For a repository the user just added or enabled, getCatalog fetches the index.
+        // Because `listRepositories` is not called after it, the index source is not known.
+        // Here we read the repositories again to show the icon.
+        logos2.package_downloader.listRepositoriesAsync([self, currentGeneration](QVariantList repos) {
+            if (!self || self->m_reloadGeneration != currentGeneration) return;
+            self->applyRepositoryList(repos);
+        });
+
         logos2.package_manager.getInstalledPackagesAsync([self, currentGeneration, packagesArray](QVariantList installedPackages) {
             if (!self || self->m_reloadGeneration != currentGeneration) return;
 
@@ -639,6 +648,8 @@ void PackageManagerBackend::applyRepositoryList(const QVariantList& repos)
     }
 
     QVariantMap labels;
+    // URL → { source, fallbackError }: the source of the repository's index.
+    QVariantMap indexSources;
     for (const QVariant& v : repos) {
         const QVariantMap r = v.toMap();
         const QString url = r.value("url").toString();
@@ -646,7 +657,12 @@ void PackageManagerBackend::applyRepositoryList(const QVariantList& repos)
         if (r.value("isDefault").toBool()) m_defaultRepositoryUrl = url;
         labels.insert(url, repositoryLabelFor(r, byName.value(nameOf(r)),
                                               byNameAndOwner.value(pairOf(r))));
+        indexSources.insert(url, QVariantMap{
+            {QStringLiteral("source"), r.value("indexSource").toString()},
+            {QStringLiteral("fallbackError"), r.value("indexFallbackError").toString()},
+        });
     }
+    setRepositoryIndexSources(indexSources);
     // Lowercase deliberately: basecamp's app manager renders the same
     // synthetic bucket, and its tests pin that spelling. Keeping the two
     // surfaces identical is the point of this whole labelling path.

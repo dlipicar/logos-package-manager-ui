@@ -235,6 +235,7 @@ Rectangle {
 
                         packagesModel: store.packagesModel
                         repositoryLabels: store.repositoryLabels
+                        repositoryIndexSources: store.repositoryIndexSources
                         sortRole: store.sortRole
                         sortOrder: store.sortOrder
                         onDetailsRequested: function(i) { store.requestDetails(i) }
