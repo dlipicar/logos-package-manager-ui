@@ -23,7 +23,7 @@ LogosTable {
     // Sections group on the repo URL, which is unique but unreadable;
     // this maps it back to something human for the header.
     property var repositoryLabels: ({})
-    // sourceKey → { source, fallbackError }: the source of the repository's
+    // sourceKey → { source, storageError }: the source of the repository's
     // index, "logos" or "http". The section header shows it as an icon.
     property var repositoryIndexSources: ({})
 
@@ -582,7 +582,7 @@ LogosTable {
             readonly property string label:
                 root.repositoryLabels[section] || qsTr("(unresolved repository)")
             readonly property var indexSource: root.repositoryIndexSources[section] || ({})
-            readonly property string fallbackError: indexSource.fallbackError || ""
+            readonly property string storageError: indexSource.storageError || ""
 
             width: ListView.view ? ListView.view.width : 0
             height: 32
@@ -622,8 +622,8 @@ LogosTable {
                 HoverHandler { id: indexMarkHover }
                 LogosToolTip {
                     text: indexMark.source === "logos" ? qsTr("Index from Storage")
-                        : sectionHeader.fallbackError !== ""
-                        ? qsTr("Index from GitHub. Storage failed: %1").arg(sectionHeader.fallbackError)
+                        : sectionHeader.storageError !== ""
+                        ? qsTr("Index from GitHub. Storage failed: %1").arg(sectionHeader.storageError)
                         : qsTr("Index from GitHub")
                     placement: LogosToolTip.Top
                     visible: indexMarkHover.hovered

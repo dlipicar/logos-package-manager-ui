@@ -110,7 +110,7 @@ public:
     int repositoryCount() const;
     // Repository URL to its label, and "local" to its own.
     QVariantMap repositoryLabels() const;
-    // Repository URL to { source, fallbackError }: the source of its index,
+    // Repository URL to { source, storageError }: the source of its index,
     // "logos" or "http", and the Logos Storage error when http served it.
     QVariantMap repositoryIndexSources() const;
     // A request is running, or asking.

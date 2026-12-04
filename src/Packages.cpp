@@ -378,7 +378,7 @@ QVariantMap Packages::repositoryIndexSources() const
 
         sources.insert(r.value(QStringLiteral("url")).toString(), QVariantMap{
             {QStringLiteral("source"), r.value(QStringLiteral("indexSource")).toString()},
-            {QStringLiteral("fallbackError"), r.value(QStringLiteral("indexFallbackError")).toString()},
+            {QStringLiteral("storageError"), r.value(QStringLiteral("indexStorageError")).toString()},
         });
     }
 
