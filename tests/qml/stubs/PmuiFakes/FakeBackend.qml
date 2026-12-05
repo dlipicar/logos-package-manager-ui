@@ -392,6 +392,7 @@ QtObject {
     property string hostVariant: "linux-arm64"
     property int repositoryCount: 1
     property var repositoryLabels: ({ "https://example.org/logos-repo.json": "Logos Modules" })
+    property var repositoryIndexSources: ({})
     property string sortRole: ""
     property int sortOrder: Qt.AscendingOrder
     property var availableTypes: ["All", "Module", "UI app"]
