@@ -603,14 +603,14 @@ LogosTable {
                 anchors.left: parent.left
                 anchors.leftMargin: Theme.spacing.large
                 anchors.verticalCenter: parent.verticalCenter
-                width: 16
-                height: 16
+                width: Theme.size.iconSmall
+                height: Theme.size.iconSmall
                 visible: source !== ""
 
                 Image {
                     anchors.fill: parent
                     visible: indexMark.source === "logos"
-                    sourceSize: Qt.size(16, 16)
+                    sourceSize: Qt.size(Theme.size.iconSmall, Theme.size.iconSmall)
                     source: visible ? LogosIcons.logosStorage : ""
                 }
                 LogosIcon {
