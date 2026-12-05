@@ -35,7 +35,7 @@ void ModuleCalls::listRepositories(std::function<void(const QVariantList&, bool)
 void ModuleCalls::getCatalog(std::function<void(const QVariantList&, bool)> done)
 {
     m_modules.package_downloader.getCatalogAsyncResult(
-        [done](logos::AsyncResult<QVariantList> r) { done(r.value, r.ok()); }, Timeout(kReadMs));
+        [done](logos::AsyncResult<QVariantList> r) { done(r.value, r.ok()); }, Timeout(kCatalogMs));
 }
 
 void ModuleCalls::refreshCatalog(std::function<void(const QString&)> done)
