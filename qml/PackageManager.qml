@@ -7,10 +7,9 @@ import Logos.Theme
 import Logos.Controls
 import Logos.Layouts
 
-import Panels
 
-import "Installer/Availability.js" as Availability
-import "Installer/Downloads.js" as Downloads
+import "Availability.js" as Availability
+import "Downloads.js" as Downloads
 
 Rectangle {
 
@@ -444,8 +443,8 @@ Rectangle {
     Connections {
         target: store.backend
         ignoreUnknownSignals: true
-        function onRevealRequested(dispatch, intent, name) {
-            revealRequest.begin(dispatch, name)
+        function onRevealRequested(ev) {
+            if (ev) revealRequest.begin(ev.dispatch || "", ev.name || "")
         }
     }
 }

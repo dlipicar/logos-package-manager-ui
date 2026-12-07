@@ -5,12 +5,11 @@ import QtQuick.Layouts
 import Logos.Theme
 import Logos.Controls
 import Logos.Icons
-import Logos.PackageManagerUi 1.0
+import "Types.js" as PackageManagerUi
 
-import Controls
 
-import "../Installer/Availability.js" as Availability
-import "../Installer/Stages.js" as Stages
+import "Availability.js" as Availability
+import "Stages.js" as Stages
 import "PackageRows.js" as PackageRows
 
 // Right-side details panel

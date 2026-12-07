@@ -4,11 +4,11 @@ import QtQuick.Controls
 import Logos.Theme
 import Logos.Controls
 import Logos.Icons
-import Logos.PackageManagerUi 1.0
+import "Types.js" as PackageManagerUi
 
-import "../Installer/Availability.js" as Availability
-import "../Installer/Downloads.js" as Downloads
-import "../Installer/Stages.js" as Stages
+import "Availability.js" as Availability
+import "Downloads.js" as Downloads
+import "Stages.js" as Stages
 
 // Per-row primary-action pill. Replaces the read-only StatusBadge: this
 // IS the action button, not a label next to one. Reads `rowAction` from

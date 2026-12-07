@@ -1,0 +1,369 @@
+; logos-package-manager-ui v2 — Canonical contract for `package_manager_ui_backend`
+; (AD-2, AD-4, §2.6, BC-C3, BC-C4, BC-C5, BC-C9).
+;
+; Runs in `logos-module-host` under `placement: "sandbox"` with `permissions: []`.
+; All events are map-valued, end in `_event` (<= 128 ASCII bytes), and carry zero
+; `_sensitive` fields (BC-C3, IFC §1.5).
+
+_module = "package_manager_ui_backend"
+
+pm_ui.error_code =
+  "not-connected" /
+  "not-found" /
+  "invalid-request" /
+  "cancelled" /
+  "trust-blocked" /
+  "operation-failed"
+
+pm_ui.failure = {
+  code: pm_ui.error_code,
+  ? message: tstr .size (1..512),
+}
+
+pm_ui.source_kind = "lgx" / "nix"
+
+pm_ui.package_row = {
+  name: tstr .size (1..128),
+  module_name: tstr .size (1..128),
+  display_name: tstr .size (1..128),
+  description: tstr .size (0..512),
+  package_type: tstr .size (1..32),
+  category: tstr .size (1..64),
+  version: tstr .size (0..128),
+  installed_version: tstr .size (0..128),
+  manifest_digest: tstr .size (0..128),
+  repository_url: tstr .size (0..512),
+  repository_label: tstr .size (0..128),
+  source_key: tstr .size (1..512),
+  install_status: uint32,
+  install_stage: uint32,
+  row_action: uint32,
+  not_available_reason: uint32,
+  download_source: uint32,
+  installed: bool,
+  can_uninstall: bool,
+  update_available: bool,
+  checked: bool,
+  selected_version_index: uint32,
+  version_total: uint32,
+  size_bytes: uint64,
+  release_date: tstr .size (0..64),
+  download_received: uint64,
+  download_total: uint64,
+  download_transport: tstr .size (0..32),
+  download_fell_back: bool,
+  signer_kid: tstr .size (0..128),
+  signer_fingerprint: tstr .size (0..64),
+  trust_status: tstr .size (1..32),
+  claimed_signer_name: tstr .size (0..128),
+  icon_url: tstr .size (0..512),
+  error_message: tstr .size (0..512),
+}
+
+; --- Reactive View State (`LogosCborReplica` Q_PROPERTYs) ---
+
+pm_ui.get_view_state_request = {}
+
+pm_ui.get_view_state_response = {
+  loading: bool,
+  loaded: bool,
+  load_error: tstr .size (0..512),
+  installing: bool,
+  online: bool,
+  download_source: tstr .size (0..64),
+  storage_state: tstr .size (0..64),
+  host_variant: tstr .size (0..64),
+  categories: [* tstr .size (1..64)],
+  selected_category_index: uint32,
+  available_types: [* tstr .size (1..64)],
+  selected_type_index: uint32,
+  search_text: tstr .size (0..256),
+  install_state_filter: uint32,
+  show_unavailable: bool,
+  page_size: uint32,
+  current_page: uint32,
+  total_packages: uint32,
+  available_here: uint32,
+  repositories_total: uint32,
+  sort_role: tstr .size (0..64),
+  sort_order: uint32,
+  runnable_actions: uint32,
+}
+
+pm_ui.view_state_changed_event = {
+  ? loading: bool,
+  ? loaded: bool,
+  ? load_error: tstr .size (0..512),
+  ? installing: bool,
+  ? online: bool,
+  ? download_source: tstr .size (0..64),
+  ? storage_state: tstr .size (0..64),
+  ? host_variant: tstr .size (0..64),
+  ? categories: [* tstr .size (1..64)],
+  ? selected_category_index: uint32,
+  ? available_types: [* tstr .size (1..64)],
+  ? selected_type_index: uint32,
+  ? search_text: tstr .size (0..256),
+  ? install_state_filter: uint32,
+  ? show_unavailable: bool,
+  ? page_size: uint32,
+  ? current_page: uint32,
+  ? total_packages: uint32,
+  ? available_here: uint32,
+  ? repositories_total: uint32,
+  ? sort_role: tstr .size (0..64),
+  ? sort_order: uint32,
+  ? runnable_actions: uint32,
+}
+
+; --- Reactive `packages` List Model (`lcn_ui_model.cddl` / `LogosCborListModel`) ---
+
+pm_ui.packages_snapshot_request = {
+  ? offset: uint32,
+  ? limit: uint32,
+}
+
+pm_ui.packages_snapshot_response = {
+  revision: uint64,
+  total: uint32,
+  rows: [* pm_ui.package_row],
+}
+
+pm_ui.packages_delta_op =
+  { op: "reset", rows: [* pm_ui.package_row], total: uint32 } /
+  { op: "insert", index: uint32, rows: [* pm_ui.package_row] } /
+  { op: "update", index: uint32, rows: [* pm_ui.package_row], ? changed_fields: [* lcn_ui.field_name] } /
+  lcn_ui.remove_op
+
+pm_ui.packages_delta_event = {
+  prev_revision: uint64,
+  new_revision: uint64,
+  ops: [* pm_ui.packages_delta_op],
+}
+
+; --- Verification & Permission Summary Types (BC-C5 anti-spoofing split) ---
+
+pm_ui.permission_fact = {
+  permission_id: tstr .size (1..128),
+  normalized_scope: tstr .size (0..512),
+  elevated: bool,
+}
+
+pm_ui.requirement_fact = {
+  module_name: tstr .size (1..64),
+  contract_root_hex: tstr .size (0..128),
+  cardinality: tstr .size (1..32),
+}
+
+pm_ui.verified_facts = {
+  package_name: tstr .size (1..128),
+  version: tstr .size (0..128),
+  signing_profile: tstr .size (0..128),
+  signer_kid: tstr .size (0..128),
+  signer_fingerprint: tstr .size (0..64),
+  manifest_digest: tstr .size (0..128),
+  trust_status: tstr .size (1..32),
+  trusted_publisher_label: tstr .size (0..128),
+  impersonates: tstr .size (0..128),
+  blocked: bool,
+  permissions: [* pm_ui.permission_fact],
+  requirements: [* pm_ui.requirement_fact],
+}
+
+pm_ui.untrusted_claims = {
+  claimed_signer_name: tstr .size (0..128),
+  claimed_signer_url: tstr .size (0..256),
+  claimed_display_name: tstr .size (0..128),
+  claimed_description: tstr .size (0..512),
+}
+
+; --- Actions ---
+
+pm_ui.refresh_request = {}
+
+pm_ui.refresh_response =
+  { total_packages: uint32, loaded: bool } /
+  { failure: pm_ui.failure }
+
+pm_ui.resolve_package_request = {
+  package: tstr .size (1..128),
+  ? version: tstr .size (1..128),
+}
+
+pm_ui.resolve_package_response =
+  {
+    package: tstr .size (1..128),
+    version: tstr .size (0..128),
+    manifest_digest: tstr .size (0..128),
+    ui_app: bool,
+    dependencies: [* tstr .size (1..256)],
+    offered_variants: [* tstr .size (1..128)],
+  } /
+  { failure: pm_ui.failure }
+
+pm_ui.verify_package_request = {
+  package: tstr .size (1..128),
+  ? version: tstr .size (1..128),
+  ? source_kind: pm_ui.source_kind,
+  ? storage: tstr .size (1..128),
+  ? object: bstr .size (1..4096),
+}
+
+pm_ui.verify_package_response =
+  {
+    authenticated: pm_ui.verified_facts,
+    untrusted_claims: pm_ui.untrusted_claims,
+  } /
+  { failure: pm_ui.failure }
+
+pm_ui.install_package_request = {
+  package: tstr .size (1..128),
+  ? version: tstr .size (1..128),
+  ? repository_url: tstr .size (0..512),
+}
+
+pm_ui.install_package_response =
+  { package: tstr .size (1..128), version: tstr .size (0..128), outcome: uint32 } /
+  { failure: pm_ui.failure }
+
+; Standalone immediate install via explicit immutable source ([BC-C9])
+pm_ui.install_from_source_request = {
+  package: tstr .size (1..128),
+  source_kind: pm_ui.source_kind,
+  storage: tstr .size (1..128),
+  object: bstr .size (1..4096),
+  ? version: tstr .size (1..128),
+}
+
+pm_ui.install_from_source_response =
+  { package: tstr .size (1..128), version: tstr .size (0..128), outcome: uint32 } /
+  { failure: pm_ui.failure }
+
+pm_ui.update_package_request = {
+  package: tstr .size (1..128),
+  ? target_version: tstr .size (1..128),
+  ? repository_url: tstr .size (0..512),
+}
+
+pm_ui.update_package_response =
+  { package: tstr .size (1..128), version: tstr .size (0..128), outcome: uint32 } /
+  { failure: pm_ui.failure }
+
+pm_ui.uninstall_package_request = {
+  package: tstr .size (1..128),
+}
+
+pm_ui.uninstall_package_response =
+  { package: tstr .size (1..128), outcome: uint32 } /
+  { failure: pm_ui.failure }
+
+pm_ui.get_package_details_request = {
+  name: tstr .size (1..128),
+  ? repository_url: tstr .size (0..512),
+}
+
+pm_ui.get_package_details_response =
+  {
+    row: pm_ui.package_row,
+    dependencies: [* tstr .size (1..256)],
+    available_versions: [* tstr .size (1..128)],
+    permissions: [* pm_ui.permission_fact],
+    requirements: [* pm_ui.requirement_fact],
+  } /
+  { failure: pm_ui.failure }
+
+pm_ui.set_filter_request = {
+  ? search_text: tstr .size (0..256),
+  ? category_index: uint32,
+  ? type_index: uint32,
+  ? install_state_filter: uint32,
+  ? show_unavailable: bool,
+  ? sort_role: tstr .size (0..64),
+  ? sort_order: uint32,
+  ? page_size: uint32,
+  ? current_page: uint32,
+}
+
+pm_ui.set_filter_response = {
+  total_packages: uint32,
+  current_page: uint32,
+}
+
+pm_ui.set_category_request = {
+  category_index: uint32,
+}
+
+pm_ui.set_category_response = {
+  selected_category_index: uint32,
+  total_packages: uint32,
+}
+
+pm_ui.set_row_version_request = {
+  name: tstr .size (1..128),
+  ? repository_url: tstr .size (0..512),
+  version_index: uint32,
+}
+
+pm_ui.set_row_version_response =
+  { updated: bool, version: tstr .size (0..128) } /
+  { failure: pm_ui.failure }
+
+pm_ui.toggle_package_request = {
+  name: tstr .size (1..128),
+  ? repository_url: tstr .size (0..512),
+  checked: bool,
+}
+
+pm_ui.toggle_package_response = {
+  runnable_actions: uint32,
+}
+
+pm_ui.answer_reveal_request = {
+  dispatch: tstr .size (1..128),
+  ok: bool,
+  ? error: tstr .size (0..256),
+}
+
+pm_ui.answer_reveal_response = {
+  accepted: bool,
+}
+
+; --- Typed Map-Valued Events (BC-C3 Compliant, Zero _sensitive Fields) ---
+
+pm_ui.operation_progress_event = {
+  progress_type: uint32,
+  package_name: tstr .size (1..128),
+  completed: uint32,
+  total: uint32,
+  success: bool,
+  error: tstr .size (0..512),
+}
+
+pm_ui.package_details_loaded_event = {
+  name: tstr .size (1..128),
+  display_name: tstr .size (1..128),
+  version: tstr .size (0..128),
+  package_type: tstr .size (1..32),
+  category: tstr .size (1..64),
+  trust_status: tstr .size (1..32),
+  signer_fingerprint: tstr .size (0..64),
+}
+
+pm_ui.load_failed_event = {
+  error: tstr .size (1..512),
+}
+
+pm_ui.error_occurred_event = {
+  error_type: uint32,
+  message: tstr .size (0..512),
+}
+
+pm_ui.reveal_requested_event = {
+  dispatch: tstr .size (1..128),
+  intent: tstr .size (1..64),
+  name: tstr .size (1..128),
+}
+
+pm_ui.change_ended_event = {
+  change: tstr .size (1..128),
+}

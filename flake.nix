@@ -1,204 +1,190 @@
 {
-  description = "Package Manager UI plugin for managing plugins and packages";
+  description = "logos-package-manager-ui v2 — Sandboxed Qt-free C++20 package_manager_ui_backend + pure QML views packaged as signed LGX v1";
 
   inputs = {
-    # Unpinned again. This carried c60d4a9 (tip of
-    # feat/sdk-codegen-b4-qt-host-repoint) because the generated view-plugin
-    # glue this module now relies on is emitted by
-    # `logos-qt-generator --backend ui`, and neither that generator backend nor
-    # the builder's `uiCodegen` hand-off had reached the builder's master.
-    # logos-module-builder#203 ("take the view templates from
-    # logos-view-module") merged the whole B4 stack: master (8cd62c7) has
-    # lib/modulePreConfigure.nix's `uiCodegen` — byte-identical to the pinned
-    # rev's — and carries ZERO rev pins of its own, so it locks logos-cpp-sdk,
-    # logos-qt-sdk, logos-plugin-qt and logos-protocol at their (also merged)
-    # masters. NOTE: #203 was SQUASH-merged, so
-    # `git merge-base --is-ancestor c60d4a9 master` is correctly false —
-    # ancestry is the wrong test here, the files are the test.
-    logos-module-builder.url = "github:logos-co/logos-module-builder";
-
-    package_manager.url = "github:logos-co/logos-package-manager-module";
-    package_downloader.url = "github:logos-co/logos-package-downloader-module";
-
-    # Headers only: <logos/semver.hpp>, the version order the library's row
-    # rules use. Nothing here links liblgx, so this drags in no
-    # ICU/libsodium/zlib.
-    logos-package.url = "github:logos-co/logos-package";
-
-    # Compiled in: the rows, filters, catalog client and install pipeline both
-    # installer apps share. src/qml/Installer is a copy of its JavaScript; the
-    # shared-installer-words check keeps it this revision.
-    basecamp-installer-common = {
-      url = "github:logos-co/basecamp-installer-common";
-      inputs.logos-nix.follows = "logos-module-builder/logos-nix";
-      inputs.logos-package.follows = "logos-package";
+    logos-sdk-cpp.url = "github:logos-co/logos-sdk-cpp/25e33c3eb0cb4cb97b3d798373dee7a791fa68ff";
+    logos-sdk-common.follows = "logos-sdk-cpp/logos-sdk-common";
+    nixpkgs.follows = "logos-sdk-cpp/nixpkgs";
+    logos-core-nim = {
+      url = "github:logos-co/logos-core-nim/d8f754ccd553f42e6cd0d87668da932daf3e7cbb";
+      inputs.logos-sdk-common.follows = "logos-sdk-common";
     };
-
-    # contracts/intents.lidl, for the backend's modules().bind_intents(): the
-    # file only, so it builds nothing of intents_module.
-    logos-intents-module.url = "github:logos-co/logos-intents-module";
-    logos-intents-module.inputs.logos-module-builder.follows = "logos-module-builder";
+    logos-view-module = {
+      url = "github:logos-co/logos-view-module/logos-core-nim";
+      inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
+    };
+    logos-view-module-runtime = {
+      url = "github:logos-co/logos-view-module-runtime/logos-core-nim";
+      inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
+    };
+    logos-module-builder = {
+      url = "github:logos-co/logos-module-builder/logos-core-nim";
+      inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
+      inputs.logos-core-nim.follows = "logos-core-nim";
+      inputs.logos-view-module-v2.follows = "logos-view-module";
+      inputs.logos-view-module-runtime-v2.follows = "logos-view-module-runtime";
+    };
+    basecamp-installer-common = {
+      url = "github:logos-co/basecamp-installer-common/logos-core-nim";
+      inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
+      inputs.logos-view-module.follows = "logos-view-module";
+    };
   };
 
-  outputs = inputs@{ logos-module-builder, logos-package, basecamp-installer-common, ... }:
+  outputs = { self, nixpkgs, logos-sdk-cpp, logos-sdk-common, logos-core-nim, logos-view-module, logos-view-module-runtime, logos-module-builder, basecamp-installer-common }:
     let
-      shared = {
-        src = ./.;
-        configFile = ./metadata.json;
-        flakeInputs = inputs;
+      inherit (nixpkgs) lib;
+      systems = [ "aarch64-darwin" "x86_64-linux" "aarch64-linux" ];
 
-        # `headers`, NOT `lib` — because nothing here links lgx.
-        #
-        # This plugin's only use of logos-package is the header-only
-        # `logos/semver.hpp` (the library's row rules); CMakeLists declares no
-        # EXTERNAL_LIBS and the built plugin's load commands name lgx zero times.
-        # The `lib` output ships liblgx.dylib, which the module builder then
-        # stages beside the plugin and into its .lgx — 0.6 MB of library nothing
-        # loads. `headers` ships no library, so there is nothing to copy.
-        #
-        # This choice used to be load-bearing for a second, sharper reason, and
-        # the note it carried was wrong about the mechanism. ui-host does NOT scan
-        # a directory: it takes `--path <plugin>` and loads exactly that file.
-        # What actually broke was logos-standalone-app picking the backend by
-        # globbing the install dir and taking the alphabetically first library, so
-        # liblgx.dylib ("l" < "p") was handed to ui-host in place of the plugin.
-        # Fixed in logos-standalone-app#44, which resolves manifest.json's `main`.
-        # Re-checked against that fix with `lib` and liblgx.dylib present:
-        # ui-host is spawned with package_manager_ui_plugin.dylib. So `lib` is now
-        # merely wasteful rather than fatal — hence still `headers`, on the
-        # first reason alone.
-        externalLibInputs = {
-          lgx = {
-            input = logos-package;
-            packages.default = "headers";
-          };
-        };
-
-        # The library and the semver headers, staged where CMakeLists.txt looks.
-        #
-        # The builder's normal external-lib staging flattens `include/*.h` into a
-        # single `lib/` directory, which would both drop our `.hpp` files and
-        # collapse `logos/semver.hpp` and `semver/semver.hpp` onto the same name.
-        # Copy the directories across intact instead. preConfigure gets the
-        # per-system resolved derivation.
-        preConfigure = { externalLibs }: ''
-          # Clear any previously staged tree first, so an incremental/local build
-          # after an input changes can't leave a stale one behind. (Nix sandbox
-          # builds start clean, but `nix develop` reuses the source dir.)
-          rm -rf vendor
-          mkdir -p vendor/basecamp-installer-common
-          cp -r ${externalLibs.lgx}/include/logos vendor/
-          cp -r ${externalLibs.lgx}/include/semver vendor/
-          cp -r ${basecamp-installer-common}/include ${basecamp-installer-common}/src \
-                ${basecamp-installer-common}/cmake vendor/basecamp-installer-common/
-          chmod -R u+w vendor
-        '';
-      };
-
-      module = logos-module-builder.lib.mkLogosQmlModule shared;
-
-      lib = logos-module-builder.inputs.nixpkgs.lib;
-      systems = [ "aarch64-darwin" "x86_64-darwin" "aarch64-linux" "x86_64-linux" ];
-      pkgsFor = system: import logos-module-builder.inputs.nixpkgs { inherit system; };
-
-      checksFor = system:
-        let pkgs = pkgsFor system;
-        in {
-          # The page's logic on the library, with fake package modules and a
-          # fake Basecamp (tests/cpp). mkLogosQmlModule only picks up
-          # tests/*.mjs (`nix run .#ui-tests`), which runs without a catalogue.
-          unit-tests = pkgs.stdenv.mkDerivation {
-            name = "logos-package-manager-ui-unit-tests";
-            src = ./.;
-            cmakeDir = "../tests";
-            nativeBuildInputs = [ pkgs.cmake pkgs.ninja ];
-            buildInputs = [ pkgs.qt6.qtbase ];
-            dontWrapQtApps = true;
-            cmakeFlags = [
-              "-DBASECAMP_INSTALLER_COMMON_DIR=${basecamp-installer-common}"
-              "-DLOGOS_PACKAGE_INCLUDE_DIR=${logos-package.packages.${system}.headers}/include"
-            ];
-            QT_QPA_PLATFORM = "offscreen";
-            # The sandbox has no network to ask about.
-            BASECAMP_FORCE_OFFLINE = "0";
-            doCheck = true;
-            checkPhase = "ctest --output-on-failure --verbose";
-            installPhase = "touch $out";
-          };
-
-          # src/qml/Installer is the pinned library's JavaScript, and no view
-          # writes out a phrase it says.
-          shared-installer-words = pkgs.runCommand "logos-package-manager-ui-shared-installer-words" {
-            nativeBuildInputs = [ pkgs.python3 ];
-          } ''
-            cd ${./.}
-            diff -r ${basecamp-installer-common}/qml/Installer src/qml/Installer \
-              || { echo "src/qml/Installer is not the pinned basecamp-installer-common: run scripts/sync-installer-common.sh"; exit 1; }
-            python3 ${basecamp-installer-common}/tools/shared-words-check \
-              ${basecamp-installer-common}/qml/Installer src/qml \
-              --skip src/qml/Installer --allow tests/shared-words-allow.txt
-            touch $out
-          '';
-
-          # Colours and sizes come from the design system's Theme; the few with
-          # no token are in tests/theme-literals-allow.txt, each with its reason.
-          theme-literals = pkgs.runCommand "logos-package-manager-ui-theme-literals" {
-            nativeBuildInputs = [ pkgs.python3 ];
-          } ''
-            cd ${./.}
-            python3 tests/theme-literals-check src/qml --allow tests/theme-literals-allow.txt
-            touch $out
-          '';
-        };
-
-      # The views' QML tests (tests/qml), from a phone's width to a desktop's:
-      # qmltestrunner, offscreen, on a stand-in for the backend
-      # (tests/qml/stubs), so no host or backend is needed. They run on the
-      # design system Basecamp's master pins, as the views do in it, read from
-      # its lock at run time: an app, like `nix run .#ui-tests`, as the Nix
-      # sandbox cannot fetch Basecamp. LOGOS_BASECAMP names another Basecamp,
-      # LOGOS_DESIGN_SYSTEM a design-system checkout to run on instead;
-      # arguments pass to qmltestrunner.
-      qmlTests = system:
+      perSystem = system:
         let
-          pkgs = pkgsFor system;
-          qml = pkgs.qt6.qtdeclarative;
-          plugins = pkgs.qt6.qtbase.qtPluginPrefix;
-          pinOf = pkgs.writeText "design-system-pin.jq" ''
-            .locks.nodes as $n | $n[$n.root.inputs["logos-design-system"]].locked
-            | "\(.type):\(.owner)/\(.repo)/\(.rev)"
-          '';
-          run = pkgs.writeShellApplication {
-            name = "run-qml-tests";
-            runtimeInputs = [ pkgs.jq ];
-            text = ''
-              ds="''${LOGOS_DESIGN_SYSTEM:-}"
-              if [ -z "$ds" ]; then
-                ref="''${LOGOS_BASECAMP:-github:logos-co/logos-basecamp}"
-                pin=$(nix flake metadata "$ref" --json | jq -r -f ${pinOf})
-                echo "run-qml-tests: on the design system $ref pins, $pin" >&2
-                ds=$(nix flake prefetch "$pin" --json | jq -r .storePath)
-              fi
-              export QT_QPA_PLATFORM=offscreen
-              export QT_QUICK_CONTROLS_STYLE="''${QT_QUICK_CONTROLS_STYLE:-Basic}"
-              export QML_XHR_ALLOW_FILE_READ=1
-              export QT_PLUGIN_PATH="${pkgs.qt6.qtbase}/${plugins}:${pkgs.qt6.qtsvg}/${plugins}"
-              exec ${qml}/bin/qmltestrunner \
-                -input ${./.}/tests/qml \
-                -import ${./.}/src/qml \
-                -import ${./.}/tests/qml/stubs \
-                -import "$ds/src/qml" \
-                -import ${qml}/${pkgs.qt6.qtbase.qtQmlPrefix} "$@"
+          pkgs = nixpkgs.legacyPackages.${system};
+          isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
+          ext = if isDarwin then "dylib" else "so";
+          stdenv = if isDarwin then pkgs.llvmPackages_21.stdenv else pkgs.gcc15Stdenv;
+
+          logosSdkCpp = logos-sdk-cpp.packages.${system}.logos-sdk-cpp;
+          logosViewModule = logos-view-module.packages.${system}.logos-view-module;
+          installerCoreStatic = basecamp-installer-common.packages.${system}.core-static-icu;
+          icuStaticPic = installerCoreStatic.icuStaticPic;
+          mkLogosUiLgxPackage = logos-module-builder.lib.mkLogosUiLgxPackageFor system;
+
+          srcBackend = lib.fileset.toSource {
+            root = ./.;
+            fileset = lib.fileset.unions [
+              ./CMakeLists.txt
+              ./src
+            ];
+          };
+
+          # Signed `.lgx` v1 UI app package (runs `lcn-common describe`, `logos-cpp-gen`,
+          # `logos-module-check`, `lcn-conform`, `logos-qt-gen`, and `lcn-pkg pack` + `verify`).
+          uiLgx = mkLogosUiLgxPackage {
+            packageName = "logos-package-manager-ui";
+            version = "2.0.0";
+            src = srcBackend;
+            moduleName = "package_manager_ui_backend";
+            contractFile = ./contracts/package_manager_ui_backend.cddl;
+            supportFiles = [
+              "${logosViewModule}/share/logos-view-module/contracts/lcn_ui_model.cddl"
+            ];
+            qmlDir = ./qml;
+            iconsDir = ./icons;
+            appMeta = {
+              display_name = "Package Manager";
+              description = "Manage Logos Core modules and Basecamp UI applications (Logos Core Team)";
+              category = "system";
+              main_qml = "Main.qml";
+              icon = "app-icon.png";
+              intent_actions = [ "packages.show" "packages.install" ];
+            };
+            extraNativeBuildInputs = [ installerCoreStatic ];
+            cmakeFlags = [
+              "-DBasecampInstallerCommon_DIR=${installerCoreStatic}/lib/cmake/BasecampInstallerCommon"
+            ];
+            devSign = true;
+            runConform = true;
+          };
+
+          # Unit + C ABI dlopen contract tests + zero-Qt verification
+          unitAndContractTests = stdenv.mkDerivation {
+            pname = "package-manager-ui-backend-tests";
+            version = "2.0.0";
+            dontUnpack = true;
+            nativeBuildInputs = if isDarwin then [ pkgs.darwin.cctools ] else [ pkgs.binutils ];
+            buildPhase = ''
+              set -euo pipefail
+              $CXX -std=c++20 -O2 -fvisibility=hidden -Wall -Wextra -Wpedantic -Werror -Wno-missing-field-initializers -pthread \
+                -I${./src} \
+                -I${uiLgx.generated} \
+                -I${logosSdkCpp}/include \
+                -I${logosViewModule}/include \
+                -I${installerCoreStatic}/include \
+                -isystem ${icuStaticPic}/include \
+                -o tst_package_manager_ui_backend \
+                ${./tests/cpp/tst_package_manager_ui_backend.cpp} \
+                ${./src/PackageManagerBackend.cpp} \
+                ${installerCoreStatic}/lib/libbasecamp_installer_core.a \
+                ${icuStaticPic}/lib/libicui18n.a \
+                ${icuStaticPic}/lib/libicuuc.a \
+                ${icuStaticPic}/lib/libicudata.a \
+                ${lib.optionalString (!isDarwin) "-ldl"}
+              ./tst_package_manager_ui_backend "${uiLgx}/lib/libpackage_manager_ui_backend.${ext}" | tee report.txt
+              grep -q '^PM_UI_BACKEND_TESTS_OK' report.txt
+              # Double-check zero Qt linkage on built module shared library
+              ${if isDarwin then ''
+                if otool -L "${uiLgx}/lib/libpackage_manager_ui_backend.${ext}" | grep -qiE 'Qt|qt6'; then
+                  echo "FAIL: package_manager_ui_backend linked Qt!" >&2
+                  exit 1
+                fi
+              '' else ''
+                if readelf -dW "${uiLgx}/lib/libpackage_manager_ui_backend.${ext}" | grep -qiE 'Qt|qt6'; then
+                  echo "FAIL: package_manager_ui_backend linked Qt!" >&2
+                  exit 1
+                fi
+              ''}
+            '';
+            installPhase = ''
+              mkdir -p $out
+              cp report.txt $out/
             '';
           };
-        in { type = "app"; program = "${run}/bin/run-qml-tests"; };
+
+          # Extract contract root + verify `.lgx`, `.qmltypes`, `conform-report.txt`, `verify-report.txt`
+          allChecks = pkgs.runCommand "logos-package-manager-ui-all-checks" {
+            nativeBuildInputs = [ pkgs.python3 ];
+          } ''
+            set -euo pipefail
+            mkdir -p $out
+            test -s "${uiLgx}/logos-package-manager-ui-2.0.0.lgx"
+            test -s "${uiLgx}/verify-report.txt"
+            test -s "${uiLgx}/conform-report.txt"
+            test -s "${uiLgx}/qmltypes/package_manager_ui_backend.qmltypes"
+            test -s "${uiLgx}/qmltypes/qmldir"
+            grep -q 'package: logos-package-manager-ui 2.0.0' "${uiLgx}/verify-report.txt"
+            grep -q 'module: package_manager_ui_backend' "${uiLgx}/verify-report.txt"
+            grep -q 'name: "PackageManagerUiBackendReplica"' "${uiLgx}/qmltypes/package_manager_ui_backend.qmltypes"
+            grep -q 'name: "PackageManagerUiBackendPackagesListModel"' "${uiLgx}/qmltypes/package_manager_ui_backend.qmltypes"
+            python3 - "${uiLgx.generated}/package_manager_ui_backend_types.h" "LOGOS_DOCUMENT_pm_ui_ROOT" "$out/contract.root" <<'PY'
+import re, sys
+text = open(sys.argv[1]).read()
+prefix = sys.argv[2]
+words = [re.search(rf"#define {prefix}_{i} 0x([0-9a-fA-F]+)ULL", text).group(1).zfill(16) for i in range(4)]
+open(sys.argv[3], "w").write("".join(words).lower() + "\n")
+PY
+            {
+              echo "contract_root: $(cat $out/contract.root)"
+              cat "${uiLgx}/verify-report.txt"
+              echo "---"
+              cat "${uiLgx}/conform-report.txt"
+              echo "---"
+              cat "${unitAndContractTests}/report.txt"
+              echo "PASSED logos-package-manager-ui v2"
+            } | tee "$out/report.txt"
+          '';
+        in
+        {
+          packages = {
+            lgx = uiLgx;
+            backend = uiLgx.backendModule;
+            default = uiLgx;
+          };
+          checks = {
+            lgx = uiLgx;
+            lcn-conform = uiLgx.backendModule.conformCheck;
+            unit-and-contract-tests = unitAndContractTests;
+            default = allChecks;
+          };
+          devShells.default = pkgs.mkShell {
+            packages = [ pkgs.cmake pkgs.ninja logosSdkCpp logosViewModule installerCoreStatic ];
+          };
+        };
+
+      bySystem = lib.genAttrs systems perSystem;
     in
-    module // {
-      checks = lib.genAttrs systems
-        (system: ((module.checks or { }).${system} or { }) // checksFor system);
-      apps = builtins.mapAttrs
-        (system: apps: apps
-          // (if system == "x86_64-windows" then {} else { qml-tests = qmlTests system; }))
-        module.apps;
+    {
+      packages = lib.genAttrs systems (s: bySystem.${s}.packages);
+      checks = lib.genAttrs systems (s: bySystem.${s}.checks);
+      devShells = lib.genAttrs systems (s: bySystem.${s}.devShells);
     };
 }

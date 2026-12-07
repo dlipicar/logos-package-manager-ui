@@ -1,0 +1,334 @@
+import QtQuick
+
+import "Types.js" as PackageManagerUi
+
+// LogosQmlBridge v2 adapter for `package_manager_ui_backend` (zero QtRemoteObjects).
+QtObject {
+    id: store
+
+    objectName: "pmui.BackendStore"
+
+    // ─── Properties: inputs (overridable for tests) ───
+    property string moduleName: "package_manager_ui_backend"
+    property var backend: logos.module(moduleName)
+    // prefetch=true: LogosCborListModel caches all roles before first paint
+    property var packagesModel: logos.model(moduleName, "packages", true)
+
+    // ─── Properties: reactive view state (bound from get_view_state + view_state_changed_event) ───
+    readonly property bool isInstalling: backend ? !!backend.installing : false
+    readonly property bool isLoading: backend ? !!backend.loading : false
+    readonly property bool loadFailed: !!backend && backend.loaded !== true
+                                       && !!backend.loadError && !isLoading
+    readonly property string loadError: backend ? (backend.loadError || "") : ""
+    readonly property bool online: backend ? backend.online !== false : true
+    readonly property string downloadSource: backend ? (backend.downloadSource || "") : ""
+    readonly property string storageState: backend ? (backend.storageState || "") : ""
+    readonly property int runnableActionCount: backend ? (backend.runnableActions || 0) : 0
+    readonly property var actionSummary: ({})
+    readonly property var actionPlanItems: []
+    readonly property var categories: backend && backend.categories ? backend.categories : ["All"]
+    readonly property int selectedCategoryIndex: backend ? (backend.selectedCategoryIndex || 0) : 0
+
+    // Filter / sort / pagination state
+    readonly property string searchText: backend ? (backend.searchText || "") : ""
+    readonly property int installStateFilter: backend ? (backend.installStateFilter || 0) : 0
+    readonly property bool showUnavailable: backend ? !!backend.showUnavailable : false
+    readonly property int pageSize: backend ? (backend.pageSize || 20) : 20
+    readonly property int currentPage: backend ? (backend.currentPage || 1) : 1
+    readonly property int totalCount: backend ? (backend.totalPackages || 0) : 0
+    readonly property int availableHereCount: backend ? (backend.availableHere || 0) : 0
+    readonly property string hostVariant: backend ? (backend.hostVariant || "") : ""
+    readonly property int repositoryCount: backend ? (backend.repositoriesTotal || 0) : 0
+    readonly property var repositoryLabels: ({})
+    readonly property string sortRole: backend ? (backend.sortRole || "") : ""
+    readonly property int sortOrder: backend ? (backend.sortOrder || Qt.AscendingOrder) : Qt.AscendingOrder
+
+    readonly property var availableTypes: backend && backend.availableTypes ? backend.availableTypes : ["All"]
+    readonly property int selectedTypeIndex: backend ? (backend.selectedTypeIndex || 0) : 0
+
+    readonly property alias selectedPackageDetails: d.selectedPackageDetails
+    readonly property var selectedRow: d.openRow ? d.openRow.model : null
+
+    readonly property alias lastMessage: d.lastMessage
+    function dismissMessage() { d.lastMessage = "" }
+
+    property QtObject d: QtObject {
+        id: d
+
+        property var selectedPackageDetails: ({})
+        property QtObject openRow: null
+        property string lastMessage: ""
+
+        function row(i) {
+            if (!store.packagesModel || typeof store.packagesModel.get !== "function") return null
+            var r = store.packagesModel.get(i)
+            if (!r || !r.name) return null
+            return {
+                name:          r.name || "",
+                moduleName:    r.moduleName || r.module_name || r.name || "",
+                version:       r.version || "",
+                repositoryUrl: r.repositoryUrl || r.repository_url || ""
+            }
+        }
+
+        function rowIndexForName(name) {
+            if (!store.packagesModel || !name) return -1
+            var count = store.packagesModel.count || 0
+            for (var i = 0; i < count; ++i) {
+                var r = store.packagesModel.get(i)
+                if (r && r.name === name) return i
+            }
+            return -1
+        }
+
+        function track(watch) {
+            if (watch.open) d.openRow = watch
+            else if (d.openRow === watch) d.openRow = null
+        }
+
+        function refresh(watch) {
+            var shown = d.selectedPackageDetails
+            if (watch.open && (watch.installStatus !== (shown.installStatus | 0)
+                               || watch.versionIndex !== (shown.selectedVersionIndex | 0)))
+                store.requestDetails(watch.index)
+        }
+
+        property Instantiator rowWatches: Instantiator {
+            model: d.selectedPackageDetails.name ? store.packagesModel : null
+            delegate: QtObject {
+                id: watch
+                required property var model
+                required property int index
+                readonly property bool open: model.name === d.selectedPackageDetails.name
+                    && (model.repositoryUrl || "") === (d.selectedPackageDetails.repositoryUrl || "")
+                readonly property int installStatus: model.installStatus | 0
+                readonly property int versionIndex: model.selectedVersionIndex | 0
+                onOpenChanged: d.track(watch)
+                onInstallStatusChanged: d.refresh(watch)
+                onVersionIndexChanged: d.refresh(watch)
+                Component.onCompleted: {
+                    d.track(watch)
+                    d.refresh(watch)
+                }
+                Component.onDestruction: if (d.openRow === watch) d.openRow = null
+            }
+        }
+
+        function onCallError(pkgName, err) {
+            if (!err) return
+            var msg = err.message || err.code || qsTr("Operation failed")
+            d.lastMessage = pkgName && pkgName.length > 0
+                ? qsTr("%1: %2").arg(pkgName).arg(msg)
+                : msg
+        }
+
+        function errorText(code) {
+            switch (code) {
+            case PackageManagerUi.NoPackagesSelected:
+                return qsTr("No packages selected.")
+            case PackageManagerUi.PackageManagerNotConnected:
+                return qsTr("The package manager is not connected.")
+            case PackageManagerUi.UninstallFailed:
+                return qsTr("Uninstall failed.")
+            case PackageManagerUi.PackageNotUninstallable:
+                return qsTr("That package cannot be uninstalled.")
+            case PackageManagerUi.LocalPackageInvalid:
+                return qsTr("That file is not a valid .lgx package.")
+            default:
+                return ""
+            }
+        }
+
+        property Connections conn: Connections {
+            target: store.backend
+            ignoreUnknownSignals: true
+
+            function onPackageDetailsLoaded(ev) {
+                d.selectedPackageDetails = ev || ({})
+            }
+
+            function onOperationProgress(ev) {
+                if (!ev || ev.success || !ev.error) return
+                var pkg = ev.package_name || ev.packageName || ""
+                d.lastMessage = pkg.length > 0
+                    ? qsTr("%1: %2").arg(pkg).arg(ev.error)
+                    : ev.error
+            }
+
+            function onErrorOccurred(ev) {
+                if (!ev) return
+                var text = ev.message || d.errorText(ev.error_type | 0)
+                if (text.length > 0) d.lastMessage = text
+            }
+
+            function onLoadFailed(ev) {
+                if (store.backend && store.backend.loaded === true && ev && ev.error) {
+                    d.lastMessage = qsTr("Couldn't reload the packages: couldn't read %1. The list is the one from before.").arg(ev.error)
+                }
+            }
+        }
+    }
+
+    // ─── Methods: RPC actions via LogosQmlBridge v2 (`logos.watch`) ───
+    function refreshCatalog() {
+        if (!backend) return
+        logos.watch(backend.refresh({}), function() {}, function(err) { d.onCallError("", err) })
+    }
+
+    function installLocalPackage(fileUrl) {
+        if (!backend || !fileUrl) return
+        var raw = String(fileUrl)
+        var name = raw.split("/").pop().replace(/\.lgx$/i, "") || "local-package"
+        logos.watch(
+            backend.installFromSource({
+                package: name,
+                source_kind: "lgx",
+                storage: "local",
+                object: raw
+            }),
+            function() {},
+            function(err) { d.onCallError(name, err) }
+        )
+    }
+
+    function runSelectedActions() {}
+
+    function selectCategory(i) {
+        if (!backend) return
+        logos.watch(backend.setCategory({ category_index: i }), function() {}, function() {})
+    }
+
+    function selectType(i) {
+        if (!backend) return
+        logos.watch(backend.setFilter({ type_index: i }), function() {}, function() {})
+    }
+
+    function toggleSelection(i, checked) {
+        var r = d.row(i)
+        if (!backend || !r) return
+        logos.watch(
+            backend.togglePackage({ name: r.name, repository_url: r.repositoryUrl, checked: !!checked }),
+            function() {}, function() {}
+        )
+    }
+
+    function requestDetails(i) {
+        var r = d.row(i)
+        if (!backend || !r || !r.name) return
+        logos.watch(
+            backend.getPackageDetails({ name: r.name, repository_url: r.repositoryUrl }),
+            function(res) {
+                if (res && res.row) {
+                    var merged = Object.assign({}, res.row)
+                    merged.dependencies = res.dependencies || []
+                    merged.availableVersions = res.available_versions || []
+                    merged.permissions = res.permissions || []
+                    merged.requirements = res.requirements || []
+                    d.selectedPackageDetails = merged
+                }
+            },
+            function(err) { d.onCallError(r.name, err) }
+        )
+    }
+
+    function clearFilters() {
+        if (!backend) return
+        logos.watch(
+            backend.setFilter({
+                category_index: 0,
+                type_index: 0,
+                install_state_filter: 0,
+                show_unavailable: true
+            }),
+            function() {}, function() {}
+        )
+    }
+
+    function showDetailsForName(name) {
+        var i = d.rowIndexForName(name)
+        if (i < 0) return false
+        requestDetails(i)
+        return true
+    }
+
+    function clearSelectedDetails() { d.selectedPackageDetails = ({}) }
+    function reloadPackage(i) { refreshCatalog() }
+
+    // ─── Per-row actions ───
+    function installPackage(i) {
+        var r = d.row(i)
+        if (!backend || !r) return
+        logos.watch(
+            backend.installPackage({ package: r.name, version: r.version, repository_url: r.repositoryUrl }),
+            function() {},
+            function(err) { d.onCallError(r.name, err) }
+        )
+    }
+
+    function upgradePackage(i) {
+        var r = d.row(i)
+        if (!backend || !r) return
+        logos.watch(
+            backend.updatePackage({ package: r.name, target_version: r.version, repository_url: r.repositoryUrl }),
+            function() {},
+            function(err) { d.onCallError(r.name, err) }
+        )
+    }
+
+    function downgradePackage(i) { upgradePackage(i) }
+    function reinstallPackage(i) { upgradePackage(i) }
+
+    function uninstallPackage(i) {
+        var r = d.row(i)
+        if (!backend || !r) return
+        logos.watch(
+            backend.uninstallPackage({ package: r.name }),
+            function() {},
+            function(err) { d.onCallError(r.name, err) }
+        )
+    }
+
+    function runRowAction(i, action) {
+        if (!backend) return
+        switch (action) {
+        case PackageManagerUi.Install:
+        case PackageManagerUi.Retry:
+            installPackage(i); break
+        case PackageManagerUi.Upgrade:
+            upgradePackage(i); break
+        case PackageManagerUi.Downgrade:
+            downgradePackage(i); break
+        case PackageManagerUi.Reinstall:
+            reinstallPackage(i); break
+        default: break
+        }
+    }
+
+    function runSelectedAction(action) { if (d.openRow) runRowAction(d.openRow.index, action) }
+    function setSelectedVersion(vi)    { if (d.openRow) setRowVersion(d.openRow.index, vi) }
+    function uninstallSelected()       { if (d.openRow) uninstallPackage(d.openRow.index) }
+
+    // Filter / sort / pagination intents via setFilter
+    function setSearchText(text)          { if (backend) logos.watch(backend.setFilter({ search_text: text }), function() {}, function() {}) }
+    function setInstallStateFilter(state) { if (backend) logos.watch(backend.setFilter({ install_state_filter: state }), function() {}, function() {}) }
+    function setShowUnavailable(show)     { if (backend) logos.watch(backend.setFilter({ show_unavailable: !!show }), function() {}, function() {}) }
+    function setPageSize(n)               { if (backend) logos.watch(backend.setFilter({ page_size: n }), function() {}, function() {}) }
+    function setCurrentPage(p)            { if (backend) logos.watch(backend.setFilter({ current_page: p }), function() {}, function() {}) }
+    function setSortRole(role)            { if (backend) logos.watch(backend.setFilter({ sort_role: role }), function() {}, function() {}) }
+    function setSortOrder(order)          { if (backend) logos.watch(backend.setFilter({ sort_order: order }), function() {}, function() {}) }
+
+    function setRowVersion(i, vi) {
+        var r = d.row(i)
+        if (!backend || !r) return
+        logos.watch(
+            backend.setRowVersion({ name: r.name, repository_url: r.repositoryUrl, version_index: vi }),
+            function() {}, function() {}
+        )
+    }
+
+    function navigateToRepositories() {
+        if (typeof logos !== "undefined" && typeof logos.request === "function") {
+            logos.request("basecamp.repositories.manage", {}, function() {})
+        }
+    }
+}

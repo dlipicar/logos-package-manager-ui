@@ -139,7 +139,7 @@ LogosItemLayout {
                 Layout.preferredHeight: Theme.size.controlLarge
                 size: Theme.size.controlLarge
                 iconSize: Theme.size.iconSmall
-                iconSource: Qt.resolvedUrl("../images/filter.svg")
+                iconSource: Qt.resolvedUrl("filter.svg")
                 iconColor: root.showUnavailable
                            ? Theme.palette.primary
                            : Theme.palette.text

@@ -3,14 +3,13 @@ import QtQuick
 import Logos.Theme
 import Logos.Controls
 import Logos.Icons
-import Logos.PackageManagerUi 1.0
+import "Types.js" as PackageManagerUi
 
-import Controls
 
 import "PackageRows.js" as PackageRows
-import "../Installer/Availability.js" as Availability
-import "../Installer/Downloads.js" as Downloads
-import "../Installer/Stages.js" as Stages
+import "Availability.js" as Availability
+import "Downloads.js" as Downloads
+import "Stages.js" as Stages
 
 // Package list rendered as a LogosTable.
 LogosTable {
@@ -443,7 +442,7 @@ LogosTable {
                             color: Theme.palette.textSecondary
                             source: parent.origin === PackageManagerUi.GitHub  ? LogosIcons.github
                                   : parent.origin === PackageManagerUi.LocalFile ? LogosIcons.install
-                                  : Qt.resolvedUrl("../images/builtin-cube.svg")
+                                  : Qt.resolvedUrl("builtin-cube.svg")
                         }
                         HoverHandler { id: sourceHover }
                         LogosToolTip {
