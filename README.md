@@ -67,7 +67,9 @@ and not retried. Each route asks only for the methods and events it uses.
 
 `intent_resolved_event` is not used: it is a broadcast no rule lets a backend receive. The backend asks
 `get_intent_result` about each request it raised and that is not settled, 1 s after it, 2 s later, then
-every 4 s, until intents_module answers about it.
+every 4 s, until intents_module answers about it; while asks get no answer, less often, up to every 30 s.
+If intents_module no longer knows a request (a restart, or a result kept too long), the outcome is not
+known: the row says so (`request_state` 7, never "failed") and the list is read again.
 
 The rest of this README still describes the Qt plugin before v2.
 

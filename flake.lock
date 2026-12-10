@@ -22,17 +22,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1796883843,
-        "narHash": "sha256-BB4QaUkcSmOmjPW4//0vUjfA9q1mvnG/ZsGMQIcgq+M=",
+        "lastModified": 1796886749,
+        "narHash": "sha256-oySdfI7Dvs2CZcPKgjwyrm9I14NLgudNemQJ+D/Djpk=",
         "ref": "bc-apps/clients",
-        "rev": "f89bae1ffd01512463ad27b1075a627b36beb1f8",
-        "revCount": 40,
+        "rev": "08bc10530a68c0b4172c2dd0342b1a88a96b1cd9",
+        "revCount": 44,
         "type": "git",
         "url": "file:///Volumes/lcn-apfs/bc-apps/basecamp-installer-common"
       },
       "original": {
         "ref": "bc-apps/clients",
-        "rev": "f89bae1ffd01512463ad27b1075a627b36beb1f8",
+        "rev": "08bc10530a68c0b4172c2dd0342b1a88a96b1cd9",
         "type": "git",
         "url": "file:///Volumes/lcn-apfs/bc-apps/basecamp-installer-common"
       }
@@ -40,17 +40,17 @@
     "intents-module": {
       "flake": false,
       "locked": {
-        "lastModified": 1796872527,
-        "narHash": "sha256-zw6zqvAql1XMFUFfc9JbdoeNTHkAM7gG+KigMrreo1Y=",
+        "lastModified": 1796883135,
+        "narHash": "sha256-KwelAHRVx+K6Y/C/ijmWL6d0+rY39UVXxIDc9XiR3/U=",
         "ref": "bc-fixes/presenter-settings",
-        "rev": "ea836d0171d58e58b6b9075b13db9359b477c5f5",
-        "revCount": 51,
+        "rev": "0859c57bafb6affcf38054052be7a8a54dc525bd",
+        "revCount": 52,
         "type": "git",
         "url": "file:///Volumes/lcn-apfs/bc-fixes/intents-module"
       },
       "original": {
         "ref": "bc-fixes/presenter-settings",
-        "rev": "ea836d0171d58e58b6b9075b13db9359b477c5f5",
+        "rev": "0859c57bafb6affcf38054052be7a8a54dc525bd",
         "type": "git",
         "url": "file:///Volumes/lcn-apfs/bc-fixes/intents-module"
       }

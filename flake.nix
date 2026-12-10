@@ -31,9 +31,9 @@
       inputs.logos-view-module-runtime-v2.follows = "logos-view-module-runtime";
     };
     # LOCAL PIN until it is pushed: the reading half, the typed route clients, and requests asked about
-    # rather than waited for (bc-apps/clients f89bae1).
+    # rather than waited for (bc-apps/clients 08bc105).
     basecamp-installer-common = {
-      url = "git+file:///Volumes/lcn-apfs/bc-apps/basecamp-installer-common?ref=bc-apps/clients&rev=f89bae1ffd01512463ad27b1075a627b36beb1f8";
+      url = "git+file:///Volumes/lcn-apfs/bc-apps/basecamp-installer-common?ref=bc-apps/clients&rev=08bc10530a68c0b4172c2dd0342b1a88a96b1cd9";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
       inputs.logos-view-module.follows = "logos-view-module";
     };

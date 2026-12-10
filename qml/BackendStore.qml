@@ -163,6 +163,7 @@ QtObject {
                 var what = ev.resolution === "denied" ? qsTr("not approved")
                          : ev.resolution === "cancelled" ? qsTr("cancelled")
                          : ev.resolution === "expired" ? qsTr("not answered in time")
+                         : ev.resolution === "unknown" ? qsTr("outcome not known; the list shows what is installed")
                          : qsTr("failed")
                 var text = ev.error ? qsTr("%1 (%2)").arg(what).arg(ev.error) : what
                 d.lastMessage = pkg.length > 0 ? qsTr("%1: %2").arg(pkg).arg(text) : text

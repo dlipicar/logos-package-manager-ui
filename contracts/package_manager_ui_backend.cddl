@@ -60,7 +60,8 @@ pm_ui.package_row = {
   icon_url: tstr .size (0..512),
   error_message: tstr .size (0..512),
   ; The request this backend raised for the package, if any: 0 none, 1 waiting for approval, then its
-  ; outcome: 2 approved (the shell carries it out), 3 denied, 4 cancelled, 5 failed, 6 expired.
+  ; outcome: 2 approved (the shell carries it out), 3 denied, 4 cancelled, 5 failed, 6 expired,
+  ; 7 outcome not known (intents_module no longer knows the request; the list shows what is installed).
   request_state: uint32,
   request_message: tstr .size (0..512),
 }
@@ -362,7 +363,8 @@ pm_ui.answer_reveal_response = {
 ; --- Typed Map-Valued Events (BC-C3 Compliant, Zero _sensitive Fields) ---
 
 ; A request this backend raised has settled. `kind`: 0 install, 1 upgrade, 2 uninstall.
-; `resolution`: "approved", "denied", "cancelled", "failed" or "expired"; `error` is the responder's
+; `resolution`: "approved", "denied", "cancelled", "failed", "expired" or "unknown"
+; (intents_module no longer knows the request: what was done is not known); `error` is the responder's
 ; (or intents_module's) words when it failed.
 pm_ui.request_settled_event = {
   handle: tstr .size (1..128),

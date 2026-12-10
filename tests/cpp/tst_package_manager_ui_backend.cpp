@@ -58,6 +58,7 @@ public:
     std::vector<std::uint8_t> pk = makePubKey48(7);
     std::optional<logos::sdk::Failure> fail_reads;
     int list_calls = 0;
+    int inspections = 0;
     int watch_starts = 0;
     std::function<void()> on_changed;
 
@@ -72,6 +73,7 @@ public:
     }
     logos::sdk::Result<InspectResultRecord> inspectPackage(
         std::string_view package, std::string_view version, const std::optional<PackageSourceSpec>&) override {
+        ++inspections;
         InspectResultRecord rec;
         rec.package = std::string(package);
         rec.version = version.empty() ? "1.0.0" : std::string(version);
@@ -131,6 +133,7 @@ public:
     std::vector<UninstallRequestFields> uninstalls;
     std::vector<std::string> cancelled;
     std::map<std::string, IntentOutcomeRecord> outcomes;
+    std::map<std::string, logos::sdk::Failure> failures;  // no answer, or intents_module's failure answer
     Events events;
     int seq = 0;
 
@@ -154,6 +157,7 @@ public:
         return logos::sdk::unexpected(logos::sdk::Failure(logos::sdk::ErrorCode::Module, "not asked by this backend"));
     }
     logos::sdk::Result<IntentOutcomeRecord> getIntentResult(std::string_view handle, std::string_view) override {
+        if (auto f = failures.find(std::string(handle)); f != failures.end()) return logos::sdk::unexpected(f->second);
         auto it = outcomes.find(std::string(handle));
         if (it == outcomes.end()) return IntentOutcomeRecord{};
         return it->second;
@@ -235,6 +239,26 @@ void testReads() {
     CHECK(ver_ok && ver_ok->authenticated.trust_status == "trusted");
     CHECK(ver_ok && ver_ok->authenticated.signer_kid == "logos-2026");
     CHECK(ver_ok && ver_ok->untrusted_claims.claimed_display_name == "Storage App");
+
+    // [Fable F4] A view's source is refused as a request's is, before anything is inspected.
+    {
+        const int inspected = pm.inspections;
+        for (const auto& [storage, object] : std::vector<std::pair<std::string, std::string>>{
+                 {"local", "x.lgx"}, {"https", "file:///home/me/x.lgx"}, {"logos-storage", "/nix/store/0000-x/x.lgx"}}) {
+            auto v = backend.verify_package(inv, {.object = bytesOf(object), .package = "storage-ui",
+                                                  .source_kind = ::pm_ui::Source_kind::Lgx, .storage = storage});
+            CHECK(failureOf(v) == ::pm_ui::Error_code::Invalid_request);
+        }
+        auto vnix = backend.verify_package(inv, {.object = bytesOf("github:x/y"), .package = "storage-ui",
+                                                 .source_kind = ::pm_ui::Source_kind::Nix, .storage = std::string("x")});
+        CHECK(failureOf(vnix) == ::pm_ui::Error_code::Invalid_request);
+        CHECK(pm.inspections == inspected);
+        auto vaddr = backend.verify_package(inv, {.object = bytesOf("https://releases.logos.co/storage-ui.lgx"),
+                                                  .package = "storage-ui", .source_kind = ::pm_ui::Source_kind::Lgx,
+                                                  .storage = std::string("https")});
+        CHECK((armOf<::pm_ui::Verify_package_response_AR_Map_authenticated_untrusted_claims>(vaddr) != nullptr));
+        CHECK(pm.inspections == inspected + 1);
+    }
 
     auto flt = backend.set_filter(inv, {.search_text = std::string("storage-ui")});
     CHECK(flt && flt->total_packages == 1);
@@ -394,6 +418,21 @@ void testRequests() {
         if (intents.events.on_check) intents.events.on_check(up_ok->handle);
     }
     CHECK(pm.list_calls > reads);
+
+    // [Fable F2] intents_module no longer knows a request: the outcome is not known, never "failed", and the
+    // list is read again (the shell may have carried it out). A call with no answer changes nothing.
+    if (un_ok) {
+        intents.failures[un_ok->handle] = logos::sdk::Failure(logos::sdk::ErrorCode::Transport, "route ended");
+        if (intents.events.on_check) intents.events.on_check(un_ok->handle);
+        auto still = rowNamed(backend, inv, "storage-ui");
+        CHECK(still && still->request_state == 1);
+        const int before_unknown = pm.list_calls;
+        intents.failures[un_ok->handle] = logos::sdk::Failure(logos::sdk::ErrorCode::Module, "unknown-handle");
+        if (intents.events.on_check) intents.events.on_check(un_ok->handle);
+        auto lost = rowNamed(backend, inv, "storage-ui");
+        CHECK(lost && lost->request_state == 7 && lost->request_message.starts_with("outcome not known"));
+        CHECK(pm.list_calls > before_unknown);
+    }
 
     // Control: no intents client, no request; consent never fails open.
     FakePm pm2;
@@ -705,7 +744,9 @@ void testCAbiDlopen(const char* lib_path) {
                 if (!std::equal(got.begin(), got.end(), want.begin(), want.end())) return "a method root differs";
             }
             if (!subs || subs->items().size() != 1u) return "not the one changed event";
-            if (!pubs || !pubs->items().empty()) return "publishes";
+            // [Fable F1] Left out: an empty list would let the provider deliver nothing, the watch's hint
+            // included (RUNTIME l.2923-2925, l.2937).
+            if (pubs) return "limits the provider's events (publish_events)";
             return "";
         };
         CHECK(!g_establish_requests.empty());

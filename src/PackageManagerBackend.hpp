@@ -138,7 +138,9 @@ private:
 
     // Request states on a row (`pm_ui.package_row.request_state`).
     enum class RequestState : std::uint32_t {
-        None = 0, Waiting = 1, Approved = 2, Denied = 3, Cancelled = 4, Failed = 5, Expired = 6
+        None = 0, Waiting = 1, Approved = 2, Denied = 3, Cancelled = 4, Failed = 5, Expired = 6,
+        // [Fable F2] intents_module no longer knows the request: what was done is not known.
+        Unknown = 7
     };
     struct RowRequest {
         RequestState state = RequestState::None;
