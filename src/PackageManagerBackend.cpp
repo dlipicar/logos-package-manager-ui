@@ -3,6 +3,7 @@
 #include <logos/installer/core/RowState.hpp>
 
 #include <algorithm>
+#include <optional>
 
 namespace logos::pm_ui_backend {
 
@@ -26,52 +27,116 @@ std::string truncate(std::string_view sv, std::size_t max_len) {
     return std::string(sv.substr(0, max_len));
 }
 
+constexpr std::string_view kCatalogNotReady = "catalog not available yet";
+constexpr std::string_view kNoConsent = "no intents_module route: requests cannot be asked";
+
+// Consent never fails open: with no intents client, nothing is requested.
+std::optional<std::string> notConnected(const IPackageManagerClient* pm, const IIntentsClient* intents) {
+    if (!pm) return std::string("logos_package_manager route not connected");
+    if (!intents) return std::string(kNoConsent);
+    return std::nullopt;
+}
+
+::pm_ui::Error_code errorCodeOf(const ::logos::sdk::Failure& f) {
+    using ::logos::sdk::ErrorCode;
+    const std::string msg = f.message.value_or("");
+    if (msg.starts_with("trust-blocked")) return ::pm_ui::Error_code::Trust_blocked;
+    switch (f.code) {
+        case ErrorCode::NotReady: return ::pm_ui::Error_code::Not_ready;
+        case ErrorCode::InvalidParams: return ::pm_ui::Error_code::Invalid_request;
+        case ErrorCode::Cancelled: return ::pm_ui::Error_code::Cancelled;
+        default: break;
+    }
+    if (msg.starts_with("package-not-found") || msg.starts_with("unknown-handle")) return ::pm_ui::Error_code::Not_found;
+    return ::pm_ui::Error_code::Operation_failed;
+}
+
+std::string messageOf(const ::logos::sdk::Failure& f, std::string_view fallback) {
+    return truncate(f.message.value_or(std::string(fallback)), 512);
+}
+
+std::string catalogErrorText(const CatalogClient::CatalogRead& read) {
+    using State = CatalogClient::CatalogRead::State;
+    switch (read.state) {
+        case State::NotConfigured: return "";
+        case State::Ok: return "";
+        case State::NotReady: return std::string(kCatalogNotReady);
+        case State::Failed: break;
+    }
+    // As the provider gave it: an unlisted host is shown, never retried.
+    if (read.detail.empty()) return read.code;
+    return read.code + ": " + read.detail;
+}
+
 }  // namespace
+
+struct PackageManagerUiBackend::OwnedClients {
+    std::unique_ptr<RoutePackageManagerClient> pm;
+    std::unique_ptr<RouteStorageFetchClient> storage_fetch;
+    std::unique_ptr<RouteIntentsClient> intents;
+};
+
+std::unique_ptr<PackageManagerUiBackend> PackageManagerUiBackend::create(const ::logos::sdk::Services& svc,
+                                                                         const BackendSettings& settings) {
+    auto owned = std::make_unique<OwnedClients>();
+    RouteClientOptions at_pm;
+    at_pm.provider = ::logos::sdk::RouteProviderAddress{settings.package_manager_provider, std::nullopt};
+    owned->pm = std::make_unique<RoutePackageManagerClient>(svc, at_pm);
+    if (settings.catalog_provider && !settings.catalog_locator.empty()) {
+        RouteClientOptions at_store;
+        at_store.provider = ::logos::sdk::RouteProviderAddress{*settings.catalog_provider, std::nullopt};
+        owned->storage_fetch = std::make_unique<RouteStorageFetchClient>(svc, at_store);
+    }
+    if (settings.intents_provider) {
+        RouteClientOptions at_intents;
+        at_intents.provider = ::logos::sdk::RouteProviderAddress{*settings.intents_provider, std::nullopt};
+        owned->intents = std::make_unique<RouteIntentsClient>(svc, at_intents, /*with_invoke=*/false);
+    }
+    return std::unique_ptr<PackageManagerUiBackend>(
+        new PackageManagerUiBackend(svc, std::move(owned), settings.catalog_locator));
+}
+
+PackageManagerUiBackend::PackageManagerUiBackend(const ::logos::sdk::Services& svc,
+                                                 std::unique_ptr<OwnedClients> owned,
+                                                 std::vector<std::uint8_t> catalog_locator)
+    : PackageManagerUiBackend(svc, owned->pm.get(), owned->storage_fetch.get(), owned->intents.get(),
+                              std::move(catalog_locator)) {
+    owned_ = std::move(owned);
+}
 
 PackageManagerUiBackend::PackageManagerUiBackend(const ::logos::sdk::Services& svc,
                                                  IPackageManagerClient* pm,
                                                  IStorageFetchClient* storage_fetch,
-                                                 IIntentsClient* intents)
-    : svc_(svc), pm_(pm), storage_fetch_(storage_fetch), intents_(intents) {
+                                                 IIntentsClient* intents,
+                                                 std::vector<std::uint8_t> catalog_locator)
+    : svc_(svc),
+      pm_(pm),
+      storage_fetch_(storage_fetch),
+      intents_(intents),
+      catalog_locator_(std::move(catalog_locator)),
+      requests_(pm, intents, &catalog_.trustDocument()) {
     packages_.bind_services_publisher(svc_, "pm_ui.packages_delta_event");
-    if (pm_) {
-        installer_ = std::make_unique<Installer>(*pm_, intents_, progress_, &catalog_.trustDocument());
+    if (intents_) {
+        intents_->setEvents({
+            .on_settled = [this](const std::string& handle) { onRequestSettled(handle); },
+            .on_rearmed = [this] { onRequestsRearmed(); },
+        });
     }
-    progress_.setCallbacks({
-        .on_active_names_changed = [this] {
-            installing_ = !progress_.activeNames().empty();
-            publishViewStateDelta();
-        },
-        .on_stage_changed = [this](const std::string&) {
-            catalog_.applyProgress(progress_);
-            rebuildAndPublish();
-        },
-        .on_error_changed = [this](const std::string&) {
-            catalog_.applyProgress(progress_);
-            rebuildAndPublish();
-        },
-        .on_download_progress_changed = [this](const std::string&) {
-            catalog_.applyProgress(progress_);
-            rebuildAndPublish();
-        },
-        .on_plan_stage_changed = nullptr,
-    });
 }
 
-void PackageManagerUiBackend::setClients(IPackageManagerClient* pm,
-                                         IStorageFetchClient* storage_fetch,
-                                         IIntentsClient* intents) {
-    pm_ = pm;
-    storage_fetch_ = storage_fetch;
-    intents_ = intents;
-    if (pm_) {
-        installer_ = std::make_unique<Installer>(*pm_, intents_, progress_, &catalog_.trustDocument());
-    } else {
-        installer_.reset();
+PackageManagerUiBackend::~PackageManagerUiBackend() {
+    // The clients' threads call back into this backend: stop them before anything here goes.
+    if (intents_) intents_->setEvents({});
+    if (pm_) pm_->stopWatching();
+    if (owned_) {
+        if (owned_->intents) owned_->intents->close();
+        if (owned_->storage_fetch) owned_->storage_fetch->close();
+        if (owned_->pm) owned_->pm->close();
     }
 }
 
 void PackageManagerUiBackend::setHostVariant(std::string variant) {
+    std::lock_guard lock(mu_);
     host_variant_ = std::move(variant);
     if (!host_variant_.empty()) {
         catalog_.setValidVariants({host_variant_});
@@ -82,47 +147,114 @@ void PackageManagerUiBackend::setHostVariant(std::string variant) {
 }
 
 void PackageManagerUiBackend::setTrustDocument(::logos::trust::TrustDocument doc, bool loaded) {
+    std::lock_guard lock(mu_);
     catalog_.setTrustDocument(std::move(doc), loaded);
-    if (installer_) installer_->setTrustDocument(&catalog_.trustDocument());
+    requests_.setTrustDocument(&catalog_.trustDocument());
 }
 
 void PackageManagerUiBackend::setOnline(bool online) {
+    std::lock_guard lock(mu_);
     online_ = online;
     publishViewStateDelta();
 }
 
 void PackageManagerUiBackend::setDownloadStatus(std::string download_source, std::string storage_state) {
+    std::lock_guard lock(mu_);
     download_source_ = std::move(download_source);
     storage_state_ = std::move(storage_state);
     publishViewStateDelta();
 }
 
-void PackageManagerUiBackend::onPackageManagerProgress(std::string_view progress_key,
-                                                       std::string_view phase,
-                                                       std::uint64_t bytes_completed,
-                                                       std::uint64_t bytes_total) {
-    if (installer_) {
-        installer_->handleOperationProgress(progress_key, phase, bytes_completed, bytes_total);
-    }
+void PackageManagerUiBackend::onInstalledPackagesChanged() {
+    std::lock_guard lock(mu_);
+    if (!pm_) return;
+    (void)refreshLocked();
 }
 
-void PackageManagerUiBackend::onInstalledPackagesChanged() {
-    if (!pm_) return;
-    if (auto res = catalog_.refresh(*pm_, storage_fetch_); res) {
-        loaded_ = true;
-        load_error_.clear();
-        catalog_.applyProgress(progress_);
-        rebuildAndPublish();
+void PackageManagerUiBackend::onRequestSettled(const std::string& handle) {
+    std::lock_guard lock(mu_);
+    if (auto settled = requests_.settle(handle)) noteSettledLocked(*settled);
+}
+
+void PackageManagerUiBackend::onRequestsRearmed() {
+    std::lock_guard lock(mu_);
+    for (const auto& settled : requests_.settleAll()) noteSettledLocked(settled);
+}
+
+// [G988; SPEC PKG l.1744-1745] The changed event arrives only through a pending watch's own call; the
+// client keeps one pending and starts it again when it ends. Each start and each event reads again.
+void PackageManagerUiBackend::startWatchLocked() {
+    if (watching_ || !pm_) return;
+    auto started = pm_->watchInstalledPackages([this] { onInstalledPackagesChanged(); });
+    watching_ = started.has_value();
+}
+
+::logos::sdk::Result<void> PackageManagerUiBackend::refreshLocked() {
+    loading_ = true;
+    publishViewStateDelta();
+    auto res = catalog_.refresh(*pm_, storage_fetch_, catalog_locator_);
+    loading_ = false;
+    if (!res) {
+        // A read that is not ready is not an empty catalog.
+        load_error_ = res.error().code == ::logos::sdk::ErrorCode::NotReady
+            ? std::string(kCatalogNotReady)
+            : res.error().message.value_or("catalog refresh failed");
+        publishViewStateDelta();
+        ::pm_ui::Load_failed_event lfe{truncate(load_error_, 512)};
+        (void)svc_.publish("pm_ui.load_failed_event", lfe);
+        return res;
     }
+    loaded_ = true;
+    load_error_.clear();
+    rebuildAndPublish();
+    return {};
+}
+
+void PackageManagerUiBackend::noteRequestLocked(const PendingRequest& req) {
+    if (req.package_name.empty()) return;
+    row_requests_[req.package_name] = RowRequest{RequestState::Waiting, req.handle, "waiting for approval"};
+    rebuildAndPublish();
+}
+
+void PackageManagerUiBackend::noteSettledLocked(const SettledRequest& settled) {
+    const auto& o = settled.outcome;
+    const auto& r = settled.request;
+    RequestState state = RequestState::Failed;
+    if (o.approved) state = RequestState::Approved;
+    else if (o.resolution == "denied") state = RequestState::Denied;
+    else if (o.resolution == "cancelled") state = RequestState::Cancelled;
+    else if (o.resolution == "expired") state = RequestState::Expired;
+    std::string message = o.approved ? std::string("approved") : (o.resolution.empty() ? "failed" : o.resolution);
+    if (!o.error_message.empty()) message += ": " + o.error_message;
+    else if (!o.error_code.empty()) message += ": " + o.error_code;
+
+    if (!r.package_name.empty()) {
+        auto it = row_requests_.find(r.package_name);
+        if (it == row_requests_.end() || it->second.handle == r.handle) {
+            row_requests_[r.package_name] = RowRequest{state, r.handle, truncate(message, 512)};
+        }
+        ::pm_ui::Request_settled_event ev;
+        ev.handle = truncate(r.handle, 128);
+        ev.package = truncate(r.package_name, 128);
+        ev.version = truncate(r.version, 128);
+        ev.kind = static_cast<std::uint32_t>(r.kind);
+        ev.resolution = truncate(o.resolution.empty() ? "failed" : o.resolution, 32);
+        ev.approved = o.approved;
+        ev.error = truncate(!o.error_message.empty() ? o.error_message : o.error_code, 512);
+        (void)svc_.publish("pm_ui.request_settled_event", ev);
+    }
+    // An approved request is carried out by the shell; the watch brings what it changed.
+    if (pm_ && o.approved) (void)refreshLocked();
+    else rebuildAndPublish();
 }
 
 void PackageManagerUiBackend::loadSnapshot(const std::vector<CatalogEntryRecord>& catalog,
                                            const std::vector<InstalledPackageInput>& installed,
                                            const std::optional<UiCatalogMetadata>& ui_meta) {
+    std::lock_guard lock(mu_);
     catalog_.rebuildRows(catalog, installed, ui_meta);
     loaded_ = true;
     load_error_.clear();
-    catalog_.applyProgress(progress_);
     rebuildAndPublish();
 }
 
@@ -169,6 +301,11 @@ void PackageManagerUiBackend::loadSnapshot(const std::vector<CatalogEntryRecord>
     out.claimed_signer_name = truncate(row.claimed_signer_name, 128);
     out.icon_url = truncate(row.icon_url, 512);
     out.error_message = truncate(row.error_message, 512);
+    out.request_state = 0;
+    if (auto it = row_requests_.find(row.name); it != row_requests_.end()) {
+        out.request_state = static_cast<std::uint32_t>(it->second.state);
+        out.request_message = truncate(it->second.message, 512);
+    }
     return out;
 }
 
@@ -224,7 +361,10 @@ void PackageManagerUiBackend::publishViewStateDelta() {
     ev.loading = loading_;
     ev.loaded = loaded_;
     ev.load_error = load_error_;
-    ev.installing = installing_;
+    ev.waiting_requests = static_cast<std::uint32_t>(requests_.pending().size());
+    ev.requests_available = intents_ != nullptr;
+    ev.catalog_state = static_cast<std::uint32_t>(catalog_.lastCatalogRead().state);
+    ev.catalog_error = truncate(catalogErrorText(catalog_.lastCatalogRead()), 512);
     ev.online = online_;
     ev.download_source = download_source_;
     ev.storage_state = storage_state_;
@@ -249,11 +389,15 @@ void PackageManagerUiBackend::publishViewStateDelta() {
 
 Result<::pm_ui::Get_view_state_response> PackageManagerUiBackend::get_view_state(
     ::logos::sdk::Invocation&, const ::pm_ui::Get_view_state_request&) {
+    std::lock_guard lock(mu_);
     ::pm_ui::Get_view_state_response resp;
     resp.loading = loading_;
     resp.loaded = loaded_;
     resp.load_error = load_error_;
-    resp.installing = installing_;
+    resp.waiting_requests = static_cast<std::uint32_t>(requests_.pending().size());
+    resp.requests_available = intents_ != nullptr;
+    resp.catalog_state = static_cast<std::uint32_t>(catalog_.lastCatalogRead().state);
+    resp.catalog_error = truncate(catalogErrorText(catalog_.lastCatalogRead()), 512);
     resp.online = online_;
     resp.download_source = download_source_;
     resp.storage_state = storage_state_;
@@ -278,6 +422,7 @@ Result<::pm_ui::Get_view_state_response> PackageManagerUiBackend::get_view_state
 
 Result<::pm_ui::Packages_snapshot_response> PackageManagerUiBackend::packages_snapshot(
     ::logos::sdk::Invocation&, const ::pm_ui::Packages_snapshot_request& req) {
+    std::lock_guard lock(mu_);
     const auto snap = packages_.snapshot(req.offset.value_or(0), req.limit.value_or(0));
     ::pm_ui::Packages_snapshot_response resp;
     resp.revision = snap.revision;
@@ -288,6 +433,7 @@ Result<::pm_ui::Packages_snapshot_response> PackageManagerUiBackend::packages_sn
 
 Result<::pm_ui::Refresh_response> PackageManagerUiBackend::refresh(
     ::logos::sdk::Invocation&, const ::pm_ui::Refresh_request&) {
+    std::lock_guard lock(mu_);
     if (!pm_) {
         load_error_ = "logos_package_manager route not connected";
         publishViewStateDelta();
@@ -296,23 +442,11 @@ Result<::pm_ui::Refresh_response> PackageManagerUiBackend::refresh(
         return makeFailureResp<::pm_ui::Refresh_response, ::pm_ui::Refresh_response_AR_Map_failure>(
             ::pm_ui::Error_code::Not_connected, load_error_);
     }
-    loading_ = true;
-    publishViewStateDelta();
-    auto res = catalog_.refresh(*pm_, storage_fetch_);
-    loading_ = false;
-    if (!res) {
-        load_error_ = res.error().message.value_or("catalog refresh failed");
-        publishViewStateDelta();
-        ::pm_ui::Load_failed_event lfe{truncate(load_error_, 512)};
-        (void)svc_.publish("pm_ui.load_failed_event", lfe);
+    startWatchLocked();
+    if (auto res = refreshLocked(); !res) {
         return makeFailureResp<::pm_ui::Refresh_response, ::pm_ui::Refresh_response_AR_Map_failure>(
-            ::pm_ui::Error_code::Operation_failed, load_error_);
+            errorCodeOf(res.error()), load_error_);
     }
-    loaded_ = true;
-    load_error_.clear();
-    catalog_.applyProgress(progress_);
-    rebuildAndPublish();
-
     ::pm_ui::Refresh_response_AR_Map_loaded_total_packages ok;
     ok.loaded = loaded_;
     ok.total_packages = total_packages_;
@@ -323,6 +457,7 @@ Result<::pm_ui::Refresh_response> PackageManagerUiBackend::refresh(
 
 Result<::pm_ui::Resolve_package_response> PackageManagerUiBackend::resolve_package(
     ::logos::sdk::Invocation&, const ::pm_ui::Resolve_package_request& req) {
+    std::lock_guard lock(mu_);
     if (!pm_) {
         return makeFailureResp<::pm_ui::Resolve_package_response, ::pm_ui::Resolve_package_response_AR_Map_failure>(
             ::pm_ui::Error_code::Not_connected, "logos_package_manager route not connected");
@@ -346,7 +481,8 @@ Result<::pm_ui::Resolve_package_response> PackageManagerUiBackend::resolve_packa
 
 Result<::pm_ui::Verify_package_response> PackageManagerUiBackend::verify_package(
     ::logos::sdk::Invocation&, const ::pm_ui::Verify_package_request& req) {
-    if (!installer_) {
+    std::lock_guard lock(mu_);
+    if (!pm_) {
         return makeFailureResp<::pm_ui::Verify_package_response, ::pm_ui::Verify_package_response_AR_Map_failure>(
             ::pm_ui::Error_code::Not_connected, "logos_package_manager route not connected");
     }
@@ -358,10 +494,10 @@ Result<::pm_ui::Verify_package_response> PackageManagerUiBackend::verify_package
         s.object = *req.object;
         src = std::move(s);
     }
-    auto ver = installer_->verifyPackage(req.package, req.version.value_or(""), src);
+    auto ver = requests_.verifyPackage(req.package, req.version.value_or(""), src);
     if (!ver) {
         return makeFailureResp<::pm_ui::Verify_package_response, ::pm_ui::Verify_package_response_AR_Map_failure>(
-            ::pm_ui::Error_code::Operation_failed, ver.error().message.value_or("verification failed"));
+            errorCodeOf(ver.error()), ver.error().message.value_or("verification failed"));
     }
     ::pm_ui::Verify_package_response_AR_Map_authenticated_untrusted_claims ok;
     ok.authenticated.package_name = ver->authenticated.package_name;
@@ -390,147 +526,128 @@ Result<::pm_ui::Verify_package_response> PackageManagerUiBackend::verify_package
     return resp;
 }
 
-Result<::pm_ui::Install_package_response> PackageManagerUiBackend::install_package(
-    ::logos::sdk::Invocation&, const ::pm_ui::Install_package_request& req) {
-    if (!installer_) {
-        return makeFailureResp<::pm_ui::Install_package_response, ::pm_ui::Install_package_response_AR_Map_failure>(
-            ::pm_ui::Error_code::Not_connected, "logos_package_manager route not connected");
+Result<::pm_ui::Request_install_response> PackageManagerUiBackend::request_install(
+    ::logos::sdk::Invocation&, const ::pm_ui::Request_install_request& req) {
+    using Resp = ::pm_ui::Request_install_response;
+    using Fail = ::pm_ui::Request_install_response_AR_Map_failure;
+    std::lock_guard lock(mu_);
+    if (auto refusal = notConnected(pm_, intents_)) return makeFailureResp<Resp, Fail>(::pm_ui::Error_code::Not_connected, *refusal);
+    // A catalog install: the shell installs the catalog's release; no source is passed.
+    std::string version = req.version.value_or("");
+    if (version.empty()) {
+        if (const auto* row = catalog_.findRow(req.package, req.repository_url.value_or(""))) version = row->version;
     }
-    std::optional<PackageSourceSpec> explicit_src;
-    if (const auto* row = catalog_.findRow(req.package, req.repository_url.value_or(""))) {
-        if (!row->available_versions.empty()) {
-            const auto& v = row->available_versions[row->selected_version_index];
-            if (!v.source_storage.empty() && !v.source_object.empty()) {
-                explicit_src = PackageSourceSpec{v.source_kind, v.source_storage, v.source_object, {}, {}};
-            }
-        }
-    }
-
-    const auto outcome = installer_->installPackage(
-        req.package, req.version.value_or(""), req.repository_url.value_or(""), explicit_src);
-    const bool ok_done = (outcome.outcome == InstallOutcome::Done);
-    ::pm_ui::Operation_progress_event prog_ev;
-    prog_ev.progress_type = ok_done ? 4u : 5u;
-    prog_ev.package_name = req.package;
-    prog_ev.completed = ok_done ? 1u : 0u;
-    prog_ev.total = 1u;
-    prog_ev.success = ok_done;
-    prog_ev.error = truncate(outcome.error, 512);
-    (void)svc_.publish("pm_ui.operation_progress_event", prog_ev);
-
-    if (ok_done) {
-        onInstalledPackagesChanged();
-        ::pm_ui::Install_package_response_AR_Map_outcome_package_version ok;
-        ok.package = req.package;
-        ok.version = outcome.installed ? outcome.installed->version : req.version.value_or("");
-        ok.outcome = static_cast<std::uint32_t>(outcome.outcome);
-        ::pm_ui::Install_package_response resp;
-        resp.arm = std::move(ok);
-        return resp;
-    }
-    const auto code = (outcome.outcome == InstallOutcome::Cancelled)
-        ? ::pm_ui::Error_code::Cancelled
-        : ::pm_ui::Error_code::Operation_failed;
-    return makeFailureResp<::pm_ui::Install_package_response, ::pm_ui::Install_package_response_AR_Map_failure>(
-        code, outcome.error.empty() ? "install failed" : outcome.error);
+    auto asked = requests_.requestInstall(req.package, version);
+    if (!asked) return makeFailureResp<Resp, Fail>(errorCodeOf(asked.error()), messageOf(asked.error(), "install request failed"));
+    noteRequestLocked(*asked);
+    ::pm_ui::Request_install_response_AR_Map_handle_package_version ok;
+    ok.package = req.package;
+    ok.version = truncate(asked->version, 128);
+    ok.handle = truncate(asked->handle, 128);
+    Resp resp;
+    resp.arm = std::move(ok);
+    return resp;
 }
 
-Result<::pm_ui::Install_from_source_response> PackageManagerUiBackend::install_from_source(
-    ::logos::sdk::Invocation&, const ::pm_ui::Install_from_source_request& req) {
-    if (!installer_) {
-        return makeFailureResp<::pm_ui::Install_from_source_response, ::pm_ui::Install_from_source_response_AR_Map_failure>(
-            ::pm_ui::Error_code::Not_connected, "logos_package_manager route not connected");
-    }
+Result<::pm_ui::Request_install_from_source_response> PackageManagerUiBackend::request_install_from_source(
+    ::logos::sdk::Invocation&, const ::pm_ui::Request_install_from_source_request& req) {
+    using Resp = ::pm_ui::Request_install_from_source_response;
+    using Fail = ::pm_ui::Request_install_from_source_response_AR_Map_failure;
+    std::lock_guard lock(mu_);
     PackageSourceSpec src;
-    src.kind = (req.source_kind == ::pm_ui::Source_kind::Nix) ? "nix" : "lgx";
+    src.kind = "lgx";
     src.storage = req.storage;
     src.object = req.object;
-
-    const auto outcome = installer_->installPackage(
-        req.package, req.version.value_or(""), {}, src);
-    const bool ok_done = (outcome.outcome == InstallOutcome::Done);
-    if (ok_done) {
-        onInstalledPackagesChanged();
-        ::pm_ui::Install_from_source_response_AR_Map_outcome_package_version ok;
-        ok.package = req.package;
-        ok.version = outcome.installed ? outcome.installed->version : req.version.value_or("");
-        ok.outcome = static_cast<std::uint32_t>(outcome.outcome);
-        ::pm_ui::Install_from_source_response resp;
-        resp.arm = std::move(ok);
-        return resp;
+    // An address only: a file on this machine is refused before anything is asked.
+    if (auto refusal = addressRefusal(src); !refusal.empty()) {
+        return makeFailureResp<Resp, Fail>(::pm_ui::Error_code::Invalid_request, refusal);
     }
-    const auto code = (outcome.outcome == InstallOutcome::Cancelled)
-        ? ::pm_ui::Error_code::Cancelled
-        : ::pm_ui::Error_code::Operation_failed;
-    return makeFailureResp<::pm_ui::Install_from_source_response, ::pm_ui::Install_from_source_response_AR_Map_failure>(
-        code, outcome.error.empty() ? "install_from_source failed" : outcome.error);
+    if (auto refusal = notConnected(pm_, intents_)) return makeFailureResp<Resp, Fail>(::pm_ui::Error_code::Not_connected, *refusal);
+    auto asked = requests_.requestInstall(req.package, req.version.value_or(""), src);
+    if (!asked) return makeFailureResp<Resp, Fail>(errorCodeOf(asked.error()), messageOf(asked.error(), "install request failed"));
+    noteRequestLocked(*asked);
+    ::pm_ui::Request_install_from_source_response_AR_Map_handle_package_version ok;
+    ok.package = req.package;
+    ok.version = truncate(asked->version, 128);
+    ok.handle = truncate(asked->handle, 128);
+    Resp resp;
+    resp.arm = std::move(ok);
+    return resp;
 }
 
-Result<::pm_ui::Update_package_response> PackageManagerUiBackend::update_package(
-    ::logos::sdk::Invocation&, const ::pm_ui::Update_package_request& req) {
-    if (!installer_) {
-        return makeFailureResp<::pm_ui::Update_package_response, ::pm_ui::Update_package_response_AR_Map_failure>(
-            ::pm_ui::Error_code::Not_connected, "logos_package_manager route not connected");
-    }
-    std::string current_ver;
+// [Owner 2026-12-10] The views offer no upgrade until core's (b) store step has one; this path is here
+// and tested. It asks `confirm_upgrade`, never `update_package`.
+Result<::pm_ui::Request_upgrade_response> PackageManagerUiBackend::request_upgrade(
+    ::logos::sdk::Invocation&, const ::pm_ui::Request_upgrade_request& req) {
+    using Resp = ::pm_ui::Request_upgrade_response;
+    using Fail = ::pm_ui::Request_upgrade_response_AR_Map_failure;
+    std::lock_guard lock(mu_);
+    if (auto refusal = notConnected(pm_, intents_)) return makeFailureResp<Resp, Fail>(::pm_ui::Error_code::Not_connected, *refusal);
+    std::string from_version;
     if (auto it = catalog_.installedByName().find(req.package); it != catalog_.installedByName().end()) {
-        current_ver = it->second.version;
+        from_version = it->second.version;
     }
-    if (current_ver.empty()) {
-        return makeFailureResp<::pm_ui::Update_package_response, ::pm_ui::Update_package_response_AR_Map_failure>(
-            ::pm_ui::Error_code::Not_found, "package is not installed");
+    if (from_version.empty()) return makeFailureResp<Resp, Fail>(::pm_ui::Error_code::Not_found, "package is not installed");
+    std::string to_version = req.target_version.value_or("");
+    if (to_version.empty()) {
+        if (const auto* row = catalog_.findRow(req.package, req.repository_url.value_or(""))) to_version = row->version;
     }
-    const auto outcome = installer_->updatePackage(
-        req.package, current_ver, req.target_version.value_or(""), req.repository_url.value_or(""));
-    const bool ok_done = (outcome.outcome == InstallOutcome::Done);
-    if (ok_done) {
-        onInstalledPackagesChanged();
-        ::pm_ui::Update_package_response_AR_Map_outcome_package_version ok;
-        ok.package = req.package;
-        ok.version = outcome.installed ? outcome.installed->version : req.target_version.value_or("");
-        ok.outcome = static_cast<std::uint32_t>(outcome.outcome);
-        ::pm_ui::Update_package_response resp;
-        resp.arm = std::move(ok);
-        return resp;
+    if (to_version.empty() || to_version == from_version) {
+        return makeFailureResp<Resp, Fail>(::pm_ui::Error_code::Invalid_request, "no other version to upgrade to");
     }
-    const auto code = (outcome.outcome == InstallOutcome::Cancelled)
-        ? ::pm_ui::Error_code::Cancelled
-        : ::pm_ui::Error_code::Operation_failed;
-    return makeFailureResp<::pm_ui::Update_package_response, ::pm_ui::Update_package_response_AR_Map_failure>(
-        code, outcome.error.empty() ? "update failed" : outcome.error);
+    auto asked = requests_.requestUpgrade(req.package, from_version, to_version);
+    if (!asked) return makeFailureResp<Resp, Fail>(errorCodeOf(asked.error()), messageOf(asked.error(), "upgrade request failed"));
+    noteRequestLocked(*asked);
+    ::pm_ui::Request_upgrade_response_AR_Map_from_version_handle_package_to_version ok;
+    ok.package = req.package;
+    ok.from_version = truncate(from_version, 128);
+    ok.to_version = truncate(to_version, 128);
+    ok.handle = truncate(asked->handle, 128);
+    Resp resp;
+    resp.arm = std::move(ok);
+    return resp;
 }
 
-Result<::pm_ui::Uninstall_package_response> PackageManagerUiBackend::uninstall_package(
-    ::logos::sdk::Invocation&, const ::pm_ui::Uninstall_package_request& req) {
-    if (!installer_) {
-        return makeFailureResp<::pm_ui::Uninstall_package_response, ::pm_ui::Uninstall_package_response_AR_Map_failure>(
-            ::pm_ui::Error_code::Not_connected, "logos_package_manager route not connected");
-    }
+Result<::pm_ui::Request_uninstall_response> PackageManagerUiBackend::request_uninstall(
+    ::logos::sdk::Invocation&, const ::pm_ui::Request_uninstall_request& req) {
+    using Resp = ::pm_ui::Request_uninstall_response;
+    using Fail = ::pm_ui::Request_uninstall_response_AR_Map_failure;
+    std::lock_guard lock(mu_);
+    if (auto refusal = notConnected(pm_, intents_)) return makeFailureResp<Resp, Fail>(::pm_ui::Error_code::Not_connected, *refusal);
     auto it = catalog_.installedByName().find(req.package);
     if (it == catalog_.installedByName().end()) {
-        return makeFailureResp<::pm_ui::Uninstall_package_response, ::pm_ui::Uninstall_package_response_AR_Map_failure>(
-            ::pm_ui::Error_code::Not_found, "package is not installed");
+        return makeFailureResp<Resp, Fail>(::pm_ui::Error_code::Not_found, "package is not installed");
     }
-    const auto outcome = installer_->uninstallPackage(req.package, it->second.version);
-    const bool ok_done = (outcome.outcome == InstallOutcome::Done);
-    if (ok_done) {
-        onInstalledPackagesChanged();
-        ::pm_ui::Uninstall_package_response_AR_Map_outcome_package ok;
-        ok.package = req.package;
-        ok.outcome = static_cast<std::uint32_t>(outcome.outcome);
-        ::pm_ui::Uninstall_package_response resp;
-        resp.arm = std::move(ok);
-        return resp;
-    }
-    const auto code = (outcome.outcome == InstallOutcome::Cancelled)
-        ? ::pm_ui::Error_code::Cancelled
-        : ::pm_ui::Error_code::Operation_failed;
-    return makeFailureResp<::pm_ui::Uninstall_package_response, ::pm_ui::Uninstall_package_response_AR_Map_failure>(
-        code, outcome.error.empty() ? "uninstall failed" : outcome.error);
+    auto asked = requests_.requestUninstall(req.package, it->second.version);
+    if (!asked) return makeFailureResp<Resp, Fail>(errorCodeOf(asked.error()), messageOf(asked.error(), "uninstall request failed"));
+    noteRequestLocked(*asked);
+    ::pm_ui::Request_uninstall_response_AR_Map_handle_package_version ok;
+    ok.package = req.package;
+    ok.version = truncate(asked->version, 128);
+    ok.handle = truncate(asked->handle, 128);
+    Resp resp;
+    resp.arm = std::move(ok);
+    return resp;
+}
+
+Result<::pm_ui::Cancel_request_response> PackageManagerUiBackend::cancel_request(
+    ::logos::sdk::Invocation&, const ::pm_ui::Cancel_request_request& req) {
+    using Resp = ::pm_ui::Cancel_request_response;
+    using Fail = ::pm_ui::Cancel_request_response_AR_Map_failure;
+    std::lock_guard lock(mu_);
+    if (!intents_) return makeFailureResp<Resp, Fail>(::pm_ui::Error_code::Not_connected, std::string(kNoConsent));
+    auto done = requests_.cancel(req.handle);
+    if (!done) return makeFailureResp<Resp, Fail>(errorCodeOf(done.error()), messageOf(done.error(), "cancel failed"));
+    ::pm_ui::Cancel_request_response_AR_Map_cancelled ok;
+    ok.cancelled = *done;
+    Resp resp;
+    resp.arm = std::move(ok);
+    return resp;
 }
 
 Result<::pm_ui::Get_package_details_response> PackageManagerUiBackend::get_package_details(
     ::logos::sdk::Invocation&, const ::pm_ui::Get_package_details_request& req) {
+    std::lock_guard lock(mu_);
     const auto* row = catalog_.findRow(req.name, req.repository_url.value_or(""));
     if (!row) {
         return makeFailureResp<::pm_ui::Get_package_details_response, ::pm_ui::Get_package_details_response_AR_Map_failure>(
@@ -565,6 +682,7 @@ Result<::pm_ui::Get_package_details_response> PackageManagerUiBackend::get_packa
 
 Result<::pm_ui::Set_filter_response> PackageManagerUiBackend::set_filter(
     ::logos::sdk::Invocation&, const ::pm_ui::Set_filter_request& req) {
+    std::lock_guard lock(mu_);
     bool reset_page = false;
     if (req.search_text) {
         search_text_ = *req.search_text;
@@ -604,6 +722,7 @@ Result<::pm_ui::Set_filter_response> PackageManagerUiBackend::set_filter(
 
 Result<::pm_ui::Set_category_response> PackageManagerUiBackend::set_category(
     ::logos::sdk::Invocation&, const ::pm_ui::Set_category_request& req) {
+    std::lock_guard lock(mu_);
     selected_category_index_ = req.category_index;
     current_page_ = 1;
     rebuildAndPublish();
@@ -615,6 +734,7 @@ Result<::pm_ui::Set_category_response> PackageManagerUiBackend::set_category(
 
 Result<::pm_ui::Set_row_version_response> PackageManagerUiBackend::set_row_version(
     ::logos::sdk::Invocation&, const ::pm_ui::Set_row_version_request& req) {
+    std::lock_guard lock(mu_);
     auto* row = catalog_.findMutableRow(req.name, req.repository_url.value_or(""));
     if (!row) {
         return makeFailureResp<::pm_ui::Set_row_version_response, ::pm_ui::Set_row_version_response_AR_Map_failure>(
@@ -632,6 +752,7 @@ Result<::pm_ui::Set_row_version_response> PackageManagerUiBackend::set_row_versi
 
 Result<::pm_ui::Toggle_package_response> PackageManagerUiBackend::toggle_package(
     ::logos::sdk::Invocation&, const ::pm_ui::Toggle_package_request& req) {
+    std::lock_guard lock(mu_);
     if (auto* row = catalog_.findMutableRow(req.name, req.repository_url.value_or(""))) {
         row->checked = req.checked;
         rebuildAndPublish();

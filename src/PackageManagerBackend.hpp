@@ -5,6 +5,7 @@
 #include "package_manager_ui_backend.hpp"
 
 #include <logos/installer/core/Installer.hpp>
+#include <logos/installer/core/RouteClients.hpp>
 #include <logos/installer/core/PackageFilter.hpp>
 #include <logos/installer/core/PackageTrust.hpp>
 #include <logos/installer/core/RepositoryLabels.hpp>
@@ -13,33 +14,52 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace logos::pm_ui_backend {
 
+// What a deployment gives this backend: the providers its routes go to and the catalog locator.
+// [G988] The Package Manager reads go to `package_manager`; the UI catalog metadata is read with
+// `stat_object` / `read_object` at the catalog binding's provider, at the locator configured here only.
+// Requests go to the intents_module instance named here; with none named, no request is raised.
+struct BackendSettings {
+    std::string package_manager_provider = "package_manager";
+    std::optional<std::string> intents_provider;
+    std::optional<std::string> catalog_provider;
+    std::vector<std::uint8_t> catalog_locator;
+};
+
 class PackageManagerUiBackend final : public ::logos::module::PackageManagerUiBackendBase {
 public:
-    explicit PackageManagerUiBackend(const ::logos::sdk::Services& svc,
-                                     ::logos::installer::IPackageManagerClient* pm = nullptr,
-                                     ::logos::installer::IStorageFetchClient* storage_fetch = nullptr,
-                                     ::logos::installer::IIntentsClient* intents = nullptr);
+    // With the route clients behind `services`, as the module factory makes it.
+    static std::unique_ptr<PackageManagerUiBackend> create(const ::logos::sdk::Services& svc,
+                                                           const BackendSettings& settings);
 
-    // For runtime wiring / unit test dependency injection
-    void setClients(::logos::installer::IPackageManagerClient* pm,
-                    ::logos::installer::IStorageFetchClient* storage_fetch = nullptr,
-                    ::logos::installer::IIntentsClient* intents = nullptr);
+    // With the clients given (tests). A null `pm` answers `not-connected`; a null `intents` refuses every
+    // request; a null `storage_fetch` or an empty locator reads no UI catalog metadata.
+    PackageManagerUiBackend(const ::logos::sdk::Services& svc,
+                            ::logos::installer::IPackageManagerClient* pm,
+                            ::logos::installer::IStorageFetchClient* storage_fetch,
+                            ::logos::installer::IIntentsClient* intents,
+                            std::vector<std::uint8_t> catalog_locator = {});
+    ~PackageManagerUiBackend() override;
+    PackageManagerUiBackend(const PackageManagerUiBackend&) = delete;
+    PackageManagerUiBackend& operator=(const PackageManagerUiBackend&) = delete;
+
     void setHostVariant(std::string variant);
     void setTrustDocument(::logos::trust::TrustDocument doc, bool loaded = true);
     void setOnline(bool online);
     void setDownloadStatus(std::string download_source, std::string storage_state);
 
-    // Event forwarding from logos_package_manager subscriptions
-    void onPackageManagerProgress(std::string_view progress_key,
-                                  std::string_view phase,
-                                  std::uint64_t bytes_completed,
-                                  std::uint64_t bytes_total);
+    // The Package Manager's `installed_packages_changed_event` (through the watch): read again.
     void onInstalledPackagesChanged();
+    // intents_module's `intent_resolved_event` for one of this backend's handles, and the re-arm after
+    // its route came back (when an event may have been missed).
+    void onRequestSettled(const std::string& handle);
+    void onRequestsRearmed();
 
     // Seed catalog & installed records directly (for tests or snapshot bootstrap)
     void loadSnapshot(const std::vector<::logos::installer::CatalogEntryRecord>& catalog,
@@ -62,17 +82,20 @@ public:
     ::logos::sdk::Result<::pm_ui::Verify_package_response> verify_package(
         ::logos::sdk::Invocation&, const ::pm_ui::Verify_package_request&) override;
 
-    ::logos::sdk::Result<::pm_ui::Install_package_response> install_package(
-        ::logos::sdk::Invocation&, const ::pm_ui::Install_package_request&) override;
+    ::logos::sdk::Result<::pm_ui::Request_install_response> request_install(
+        ::logos::sdk::Invocation&, const ::pm_ui::Request_install_request&) override;
 
-    ::logos::sdk::Result<::pm_ui::Install_from_source_response> install_from_source(
-        ::logos::sdk::Invocation&, const ::pm_ui::Install_from_source_request&) override;
+    ::logos::sdk::Result<::pm_ui::Request_install_from_source_response> request_install_from_source(
+        ::logos::sdk::Invocation&, const ::pm_ui::Request_install_from_source_request&) override;
 
-    ::logos::sdk::Result<::pm_ui::Update_package_response> update_package(
-        ::logos::sdk::Invocation&, const ::pm_ui::Update_package_request&) override;
+    ::logos::sdk::Result<::pm_ui::Request_upgrade_response> request_upgrade(
+        ::logos::sdk::Invocation&, const ::pm_ui::Request_upgrade_request&) override;
 
-    ::logos::sdk::Result<::pm_ui::Uninstall_package_response> uninstall_package(
-        ::logos::sdk::Invocation&, const ::pm_ui::Uninstall_package_request&) override;
+    ::logos::sdk::Result<::pm_ui::Request_uninstall_response> request_uninstall(
+        ::logos::sdk::Invocation&, const ::pm_ui::Request_uninstall_request&) override;
+
+    ::logos::sdk::Result<::pm_ui::Cancel_request_response> cancel_request(
+        ::logos::sdk::Invocation&, const ::pm_ui::Cancel_request_request&) override;
 
     ::logos::sdk::Result<::pm_ui::Get_package_details_response> get_package_details(
         ::logos::sdk::Invocation&, const ::pm_ui::Get_package_details_request&) override;
@@ -97,26 +120,48 @@ public:
     }
 
 private:
+    struct OwnedClients;
+    PackageManagerUiBackend(const ::logos::sdk::Services& svc, std::unique_ptr<OwnedClients> owned,
+                            std::vector<std::uint8_t> catalog_locator);
+
+    // Request states on a row (`pm_ui.package_row.request_state`).
+    enum class RequestState : std::uint32_t {
+        None = 0, Waiting = 1, Approved = 2, Denied = 3, Cancelled = 4, Failed = 5, Expired = 6
+    };
+    struct RowRequest {
+        RequestState state = RequestState::None;
+        std::string handle;
+        std::string message;
+    };
+
+    ::logos::sdk::Result<void> refreshLocked();
+    void startWatchLocked();
+    void noteRequestLocked(const ::logos::installer::PendingRequest& req);
+    void noteSettledLocked(const ::logos::installer::SettledRequest& settled);
     void rebuildAndPublish();
     void publishViewStateDelta();
     ::pm_ui::Package_row toWireRow(const ::logos::installer::PackageRowData& row) const;
     std::uint32_t computeRunnableActions() const;
 
+    // Handlers, the watch thread and the intents events all come here.
+    mutable std::recursive_mutex mu_;
     ::logos::sdk::Services svc_;
+    std::unique_ptr<OwnedClients> owned_;
     ::logos::installer::IPackageManagerClient* pm_ = nullptr;
     ::logos::installer::IStorageFetchClient* storage_fetch_ = nullptr;
     ::logos::installer::IIntentsClient* intents_ = nullptr;
+    std::vector<std::uint8_t> catalog_locator_;
+    bool watching_ = false;
 
     ::logos::installer::CatalogClient catalog_;
-    ::logos::installer::InstallProgress progress_;
-    std::unique_ptr<::logos::installer::Installer> installer_;
+    ::logos::installer::PackageRequester requests_;
+    std::map<std::string, RowRequest> row_requests_;  // by package name
     ::logos::view::CborListSource<::pm_ui::Package_row> packages_;
 
     // Reactive view state
     bool loading_ = false;
     bool loaded_ = false;
     std::string load_error_;
-    bool installing_ = false;
     bool online_ = true;
     std::string download_source_ = "https";
     std::string storage_state_ = "ready";

@@ -8,10 +8,16 @@
 
 #include <dlfcn.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <iostream>
+#include <map>
+#include <mutex>
+#include <optional>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace {
@@ -22,9 +28,11 @@ namespace cbor = logos::sdk::cbor;
 namespace trust = logos::trust;
 
 int g_failures = 0;
+int g_checks = 0;
 
 #define CHECK(cond)                                                                      \
     do {                                                                                 \
+        ++g_checks;                                                                      \
         if (!(cond)) {                                                                   \
             std::cerr << "FAIL [" << __FILE__ << ":" << __LINE__ << "]: " #cond << "\n"; \
             ++g_failures;                                                                \
@@ -46,11 +54,18 @@ public:
     std::vector<CatalogEntryRecord> catalog;
     std::vector<InstalledPackageInput> installed;
     std::vector<std::uint8_t> pk = makePubKey48(7);
+    std::optional<logos::sdk::Failure> fail_reads;
+    int list_calls = 0;
+    int watch_starts = 0;
+    std::function<void()> on_changed;
 
     logos::sdk::Result<std::vector<CatalogEntryRecord>> listPackages(std::string_view) override {
+        ++list_calls;
+        if (fail_reads) return logos::sdk::unexpected(*fail_reads);
         return catalog;
     }
     logos::sdk::Result<std::vector<InstalledPackageInput>> listInstalledPackages(std::string_view) override {
+        if (fail_reads) return logos::sdk::unexpected(*fail_reads);
         return installed;
     }
     logos::sdk::Result<InspectResultRecord> inspectPackage(
@@ -78,149 +93,335 @@ public:
         rec.modules.push_back(mod);
         return rec;
     }
-    logos::sdk::Result<InstalledPackageInput> installPackage(
-        std::string_view package, std::string_view version,
-        const std::optional<PackageSourceSpec>& src, std::string_view) override {
-        InstalledPackageInput inst;
-        inst.name = std::string(package);
-        inst.version = version.empty() ? "1.0.0" : std::string(version);
-        inst.manifest_digest = "0123456789abcdef";
-        inst.source_storage = src ? src->storage : "https";
-        inst.signer_profile = std::string(trust::kSigningProfileSlhDsa192s);
-        inst.signer_kid = bytesOf("logos-2026");
-        inst.signer_public_key = pk;
-        if (package == "storage-ui") {
-            inst.artifacts.push_back({.id = "basecamp-app-meta", .kind = "data"});
-        }
-        installed.push_back(inst);
-        return inst;
-    }
-    logos::sdk::Result<InstalledPackageInput> updatePackage(
-        std::string_view package, std::string_view, std::string_view target_version,
-        const std::optional<PackageSourceSpec>&, std::string_view) override {
-        for (auto& i : installed) {
-            if (i.name == package) {
-                i.version = std::string(target_version);
-                return i;
-            }
-        }
-        return logos::sdk::unexpected(logos::sdk::Failure(logos::sdk::ErrorCode::Module, "not installed"));
-    }
-    logos::sdk::Result<void> removePackage(std::string_view package, std::string_view, std::string_view) override {
-        std::erase_if(installed, [&](const InstalledPackageInput& i) { return i.name == package; });
+    logos::sdk::Result<void> watchInstalledPackages(std::function<void()> cb) override {
+        ++watch_starts;
+        on_changed = std::move(cb);
         return {};
+    }
+    void stopWatching() noexcept override { on_changed = nullptr; }
+};
+
+class FakeFetch final : public IStorageFetchClient {
+public:
+    std::vector<std::vector<std::uint8_t>> asked;
+    std::optional<FetchFailure> fail;
+    std::vector<std::uint8_t> object;
+    logos::sdk::Result<StatAnswer> statObject(std::span<const std::uint8_t> locator) override {
+        asked.emplace_back(locator.begin(), locator.end());
+        if (fail) return StatAnswer{0, fail};
+        return StatAnswer{object.size(), std::nullopt};
+    }
+    logos::sdk::Result<ReadAnswer> readObject(std::span<const std::uint8_t> locator, std::uint64_t offset,
+                                              std::uint32_t length) override {
+        asked.emplace_back(locator.begin(), locator.end());
+        if (fail) return ReadAnswer{{}, fail};
+        const auto end = std::min<std::uint64_t>(object.size(), offset + length);
+        return ReadAnswer{std::vector<std::uint8_t>(object.begin() + static_cast<std::ptrdiff_t>(offset),
+                                                    object.begin() + static_cast<std::ptrdiff_t>(end)),
+                          std::nullopt};
     }
 };
 
 class FakeIntents final : public IIntentsClient {
 public:
-    bool approve = true;
-    int confirm_install_calls = 0;
-    int confirm_upgrade_calls = 0;
-    int confirm_uninstall_calls = 0;
+    std::vector<InstallRequestFields> installs;
+    std::vector<UpgradeRequestFields> upgrades;
+    std::vector<UninstallRequestFields> uninstalls;
+    std::vector<std::string> cancelled;
+    std::map<std::string, IntentOutcomeRecord> outcomes;
+    Events events;
+    int seq = 0;
 
-    logos::sdk::Result<IntentConsentResult> confirmInstall(
-        std::string_view, std::string_view, std::string_view,
-        const std::vector<std::string>&, std::string_view) override {
-        ++confirm_install_calls;
-        return IntentConsentResult{.approved = approve, .resolution = approve ? "approved" : "cancelled"};
+    IntentTicket next() {
+        ++seq;
+        return IntentTicket{"h" + std::to_string(seq), "r" + std::to_string(seq), false};
     }
-    logos::sdk::Result<IntentConsentResult> confirmUpgrade(
-        std::string_view, std::string_view, std::string_view, std::string_view,
-        const std::vector<std::string>&, std::string_view) override {
-        ++confirm_upgrade_calls;
-        return IntentConsentResult{.approved = approve, .resolution = approve ? "approved" : "cancelled"};
+    logos::sdk::Result<IntentTicket> confirmInstall(const InstallRequestFields& f) override {
+        installs.push_back(f);
+        return next();
     }
-    logos::sdk::Result<IntentConsentResult> confirmUninstall(
-        std::string_view, std::string_view, std::string_view) override {
-        ++confirm_uninstall_calls;
-        return IntentConsentResult{.approved = approve, .resolution = approve ? "approved" : "cancelled"};
+    logos::sdk::Result<IntentTicket> confirmUpgrade(const UpgradeRequestFields& f) override {
+        upgrades.push_back(f);
+        return next();
     }
-    logos::sdk::Result<IntentConsentResult> invokeIntent(
-        std::string_view, std::span<const std::uint8_t>, std::string_view) override {
-        return IntentConsentResult{.approved = true, .resolution = "approved"};
+    logos::sdk::Result<IntentTicket> confirmUninstall(const UninstallRequestFields& f) override {
+        uninstalls.push_back(f);
+        return next();
     }
+    logos::sdk::Result<IntentTicket> invokeIntent(std::string_view, std::span<const std::uint8_t>, std::string_view) override {
+        return logos::sdk::unexpected(logos::sdk::Failure(logos::sdk::ErrorCode::Module, "not asked by this backend"));
+    }
+    logos::sdk::Result<IntentOutcomeRecord> getIntentResult(std::string_view handle, std::string_view) override {
+        auto it = outcomes.find(std::string(handle));
+        if (it == outcomes.end()) return IntentOutcomeRecord{};
+        return it->second;
+    }
+    logos::sdk::Result<bool> cancelIntent(std::string_view handle, std::string_view) override {
+        cancelled.emplace_back(handle);
+        return true;
+    }
+    void setEvents(Events e) override { events = std::move(e); }
 };
 
-void testBackendLogic() {
-    FakePm pm;
-    FakeIntents intents;
-    pm.catalog.push_back({.package = "storage-ui", .version = "1.0.0", .source = {.kind = "lgx", .storage = "https", .object = bytesOf("https://releases.logos.co/storage-ui.lgx")}});
-    pm.catalog.push_back({.package = "storage-module", .version = "2.0.0", .source = {.kind = "lgx", .storage = "logos-storage", .object = bytesOf("zDv...")}});
+template <class Arm, class Resp>
+const Arm* armOf(const logos::sdk::Result<Resp>& r) {
+    return r ? std::get_if<Arm>(&r->arm) : nullptr;
+}
+template <class Resp>
+std::optional<::pm_ui::Error_code> failureOf(const logos::sdk::Result<Resp>& r) {
+    if (!r) return std::nullopt;
+    return std::visit(
+        [](const auto& a) -> std::optional<::pm_ui::Error_code> {
+            if constexpr (requires { a.failure.code; }) return a.failure.code;
+            else return std::nullopt;
+        },
+        r->arm);
+}
 
+std::optional<::pm_ui::Package_row> rowNamed(PackageManagerUiBackend& b, logos::sdk::Invocation& inv, std::string_view name) {
+    auto snap = b.packages_snapshot(inv, {});
+    if (!snap) return std::nullopt;
+    for (const auto& r : snap->rows) if (r.name == name) return r;
+    return std::nullopt;
+}
+
+trust::TrustDocument trustFor(const FakePm& pm) {
     trust::TrustDocument doc;
     doc.revision = 1;
     doc.anchors = {{.kid = bytesOf("logos-2026"), .public_key = pm.pk, .packages = {"storage-module", "storage-ui"}, .development = false, .display_name = "Logos"}};
+    return doc;
+}
 
+void seedCatalog(FakePm& pm) {
+    pm.catalog.push_back({.package = "storage-ui", .version = "1.1.0", .source = {.kind = "lgx", .storage = "https", .object = bytesOf("https://releases.logos.co/storage-ui.lgx")}});
+    pm.catalog.push_back({.package = "storage-module", .version = "2.0.0", .source = {.kind = "lgx", .storage = "logos-storage", .object = bytesOf("zDv...")}});
+}
+
+void testReads() {
+    std::cout << "[reads] the list, the watch, and nothing shown as empty that was not read...\n";
+    FakePm pm;
+    seedCatalog(pm);
+    FakeIntents intents;
     logos::sdk::Services svc{};
-    PackageManagerUiBackend backend(svc, &pm, nullptr, &intents);
-    backend.setTrustDocument(doc, true);
-
     logos::sdk::Invocation inv(svc);
+    PackageManagerUiBackend backend(svc, &pm, nullptr, &intents);
+    backend.setTrustDocument(trustFor(pm), true);
 
-    // Refresh
     auto ref = backend.refresh(inv, {});
-    CHECK(ref.has_value());
-    CHECK(ref->kind() == ::pm_ui::Refresh_response_KIND::Map_loaded_total_packages);
-    CHECK(std::get<::pm_ui::Refresh_response_AR_Map_loaded_total_packages>(ref->arm).total_packages == 2);
-
-    // View state + snapshot
+    const auto* loaded = armOf<::pm_ui::Refresh_response_AR_Map_loaded_total_packages>(ref);
+    CHECK(loaded && loaded->total_packages == 2);
     auto vs = backend.get_view_state(inv, {});
-    CHECK(vs.has_value() && vs->loaded && vs->total_packages == 2);
+    CHECK(vs && vs->loaded && vs->total_packages == 2 && vs->requests_available && vs->waiting_requests == 0);
+    CHECK(vs && vs->catalog_state == 0);  // no locator configured
 
-    auto snap = backend.packages_snapshot(inv, {});
-    CHECK(snap.has_value() && snap->total == 2 && snap->rows.size() == 2);
+    // The watch is started once and each event reads again.
+    CHECK(pm.watch_starts == 1);
+    (void)backend.refresh(inv, {});
+    CHECK(pm.watch_starts == 1);
+    const int before = pm.list_calls;
+    CHECK(pm.on_changed != nullptr);
+    if (pm.on_changed) pm.on_changed();
+    CHECK(pm.list_calls == before + 1);
 
     // Resolve distinguishes UI app via `basecamp-app-meta`
     auto res_ui = backend.resolve_package(inv, {.package = "storage-ui"});
-    CHECK(res_ui.has_value());
-    CHECK(std::get<::pm_ui::Resolve_package_response_AR_Map_dependencies_manifest_digest_offered_variants_package_ui_app_version>(res_ui->arm).ui_app == true);
-
-    auto res_mod = backend.resolve_package(inv, {.package = "storage-module"});
-    CHECK(res_mod.has_value());
-    CHECK(std::get<::pm_ui::Resolve_package_response_AR_Map_dependencies_manifest_digest_offered_variants_package_ui_app_version>(res_mod->arm).ui_app == false);
+    CHECK(res_ui && std::get<::pm_ui::Resolve_package_response_AR_Map_dependencies_manifest_digest_offered_variants_package_ui_app_version>(res_ui->arm).ui_app);
 
     // Verify separates authenticated facts from untrusted claims (BC-C5)
     auto ver = backend.verify_package(inv, {.package = "storage-ui"});
-    CHECK(ver.has_value());
-    const auto& ver_ok = std::get<::pm_ui::Verify_package_response_AR_Map_authenticated_untrusted_claims>(ver->arm);
-    CHECK(ver_ok.authenticated.trust_status == "trusted");
-    CHECK(ver_ok.authenticated.signer_kid == "logos-2026");
-    CHECK(ver_ok.authenticated.permissions.size() == 1);
-    CHECK(ver_ok.untrusted_claims.claimed_display_name == "Storage App");
+    const auto* ver_ok = armOf<::pm_ui::Verify_package_response_AR_Map_authenticated_untrusted_claims>(ver);
+    CHECK(ver_ok && ver_ok->authenticated.trust_status == "trusted");
+    CHECK(ver_ok && ver_ok->authenticated.signer_kid == "logos-2026");
+    CHECK(ver_ok && ver_ok->untrusted_claims.claimed_display_name == "Storage App");
 
-    // Install via catalog + intents_module
-    auto inst = backend.install_package(inv, {.package = "storage-ui", .version = "1.0.0"});
-    CHECK(inst.has_value());
-    CHECK(intents.confirm_install_calls == 1);
+    auto flt = backend.set_filter(inv, {.search_text = std::string("storage-ui")});
+    CHECK(flt && flt->total_packages == 1);
 
-    // Update -> 1.1.0
-    auto upd = backend.update_package(inv, {.package = "storage-ui", .target_version = "1.1.0"});
-    CHECK(upd.has_value());
-    CHECK(intents.confirm_upgrade_calls == 1);
+    // Control: no Package Manager client is `not-connected`, never an empty list.
+    PackageManagerUiBackend none(svc, nullptr, nullptr, &intents);
+    auto nref = none.refresh(inv, {});
+    CHECK(failureOf(nref) == ::pm_ui::Error_code::Not_connected);
+    auto nvs = none.get_view_state(inv, {});
+    CHECK(nvs && !nvs->loaded && !nvs->load_error.empty());
 
-    // Standalone install_from_source ([BC-C9])
-    auto ifs = backend.install_from_source(inv, {
+    // A read that is not ready: "catalog not available yet", not an empty catalog.
+    FakePm starting;
+    starting.fail_reads = logos::sdk::Failure(logos::sdk::ErrorCode::NotReady, "starting");
+    PackageManagerUiBackend early(svc, &starting, nullptr, &intents);
+    auto eref = early.refresh(inv, {});
+    CHECK(failureOf(eref) == ::pm_ui::Error_code::Not_ready);
+    auto evs = early.get_view_state(inv, {});
+    CHECK(evs && !evs->loaded && evs->load_error == "catalog not available yet");
+}
+
+void testCatalogLocator() {
+    std::cout << "[catalog] the configured locator only, its failures as given...\n";
+    FakePm pm;
+    seedCatalog(pm);
+    FakeIntents intents;
+    logos::sdk::Services svc{};
+    logos::sdk::Invocation inv(svc);
+    UiCatalogMetadata meta;
+    meta.sequence = 3;
+    UiCatalogMetadataEntry e;
+    e.package = "storage-ui";
+    e.version = "1.1.0";
+    e.display_name = "Storage";
+    e.standalone_source = PackageSourceSpec{.kind = "lgx", .storage = "https", .object = bytesOf("https://elsewhere.example/ui.cbor")};
+    meta.entries.push_back(e);
+    const auto locator = bytesOf("https://catalog.logos.co/ui-catalog.cbor");
+
+    FakeFetch fetch;
+    fetch.object = encodeUiCatalogMetadataCbor(meta);
+    PackageManagerUiBackend configured(svc, &pm, &fetch, &intents, locator);
+    CHECK(configured.refresh(inv, {}).has_value());
+    CHECK(!fetch.asked.empty());
+    for (const auto& l : fetch.asked) CHECK(l == locator);
+    auto vs = configured.get_view_state(inv, {});
+    CHECK(vs && vs->catalog_state == 1 && vs->catalog_error.empty());
+    auto row = rowNamed(configured, inv, "storage-ui");
+    CHECK(row && row->display_name == "Storage");
+
+    // Control: with no locator configured nothing is fetched, whatever the catalog names.
+    FakeFetch idle;
+    idle.object = fetch.object;
+    PackageManagerUiBackend unconfigured(svc, &pm, &idle, &intents);
+    CHECK(unconfigured.refresh(inv, {}).has_value());
+    CHECK(idle.asked.empty());
+
+    FakeFetch notready;
+    notready.fail = FetchFailure{"not-ready", "starting"};
+    PackageManagerUiBackend early(svc, &pm, &notready, &intents, locator);
+    CHECK(early.refresh(inv, {}).has_value());
+    auto evs = early.get_view_state(inv, {});
+    CHECK(evs && evs->catalog_state == 2 && evs->catalog_error == "catalog not available yet");
+
+    FakeFetch unlisted;
+    unlisted.fail = FetchFailure{"unavailable", "host not in allowed_hosts"};
+    PackageManagerUiBackend refused(svc, &pm, &unlisted, &intents, locator);
+    CHECK(refused.refresh(inv, {}).has_value());
+    auto rvs = refused.get_view_state(inv, {});
+    CHECK(rvs && rvs->catalog_state == 3 && rvs->catalog_error == "unavailable: host not in allowed_hosts");
+    CHECK(unlisted.asked.size() == 1);  // asked once, never again
+}
+
+void testRequests() {
+    std::cout << "[requests] confirmations to the person, answered with a handle...\n";
+    FakePm pm;
+    seedCatalog(pm);
+    FakeIntents intents;
+    logos::sdk::Services svc{};
+    logos::sdk::Invocation inv(svc);
+    PackageManagerUiBackend backend(svc, &pm, nullptr, &intents);
+    backend.setTrustDocument(trustFor(pm), true);
+    CHECK(backend.refresh(inv, {}).has_value());
+
+    auto inst = backend.request_install(inv, {.package = "storage-ui"});
+    const auto* asked = armOf<::pm_ui::Request_install_response_AR_Map_handle_package_version>(inst);
+    CHECK(asked && asked->handle == "h1" && asked->version == "1.1.0");
+    CHECK(intents.installs.size() == 1);
+    if (!intents.installs.empty()) {
+        const auto& f = intents.installs[0];
+        CHECK(f.package_name == "storage-ui" && f.version == "1.1.0");
+        CHECK(!f.signer_kid.empty());
+        CHECK(f.requested_permissions == std::vector<std::string>{"net-outbound"});
+        CHECK(!f.source.has_value());  // a catalog install names no source
+    }
+    auto row = rowNamed(backend, inv, "storage-ui");
+    CHECK(row && row->request_state == 1 && row->request_message == "waiting for approval");
+    auto vs = backend.get_view_state(inv, {});
+    CHECK(vs && vs->waiting_requests == 1);
+
+    // Settled: the outcome, pulled once intents_module names the handle.
+    intents.outcomes["h1"] = IntentOutcomeRecord{.resolved = true, .approved = false, .resolution = "denied"};
+    CHECK(static_cast<bool>(intents.events.on_settled));
+    if (intents.events.on_settled) intents.events.on_settled("h1");
+    row = rowNamed(backend, inv, "storage-ui");
+    CHECK(row && row->request_state == 3 && row->request_message == "denied");
+    vs = backend.get_view_state(inv, {});
+    CHECK(vs && vs->waiting_requests == 0);
+
+    // From an address: passed as given. A file on this machine is refused before anything is asked.
+    auto src = backend.request_install_from_source(inv, {
         .object = bytesOf("https://releases.logos.co/delivery-demo-1.0.0.lgx"),
         .package = "delivery-demo",
-        .source_kind = ::pm_ui::Source_kind::Lgx,
         .storage = "https",
         .version = "1.0.0",
     });
-    CHECK(ifs.has_value());
+    CHECK((armOf<::pm_ui::Request_install_from_source_response_AR_Map_handle_package_version>(src) != nullptr));
+    CHECK(intents.installs.size() == 2 && intents.installs[1].source &&
+          intents.installs[1].source->object == bytesOf("https://releases.logos.co/delivery-demo-1.0.0.lgx"));
+    auto local = backend.request_install_from_source(inv, {.object = bytesOf("/home/me/x.lgx"), .package = "x", .storage = "local"});
+    CHECK(failureOf(local) == ::pm_ui::Error_code::Invalid_request);
+    auto file = backend.request_install_from_source(inv, {.object = bytesOf("file:///home/me/x.lgx"), .package = "x", .storage = "https"});
+    CHECK(failureOf(file) == ::pm_ui::Error_code::Invalid_request);
+    CHECK(intents.installs.size() == 2);
 
-    // Filter by search text
-    auto flt = backend.set_filter(inv, {.search_text = std::string("storage-ui")});
-    CHECK(flt.has_value() && flt->total_packages == 1);
+    // Upgrade: `confirm_upgrade` from the installed version, never the store's `update_package`.
+    InstalledPackageInput old;
+    old.name = "storage-ui";
+    old.version = "1.0.0";
+    old.signer_kid = bytesOf("logos-2026");
+    old.signer_public_key = pm.pk;
+    pm.installed = {old};
+    CHECK(backend.refresh(inv, {}).has_value());
+    auto up = backend.request_upgrade(inv, {.package = "storage-ui"});
+    const auto* up_ok = armOf<::pm_ui::Request_upgrade_response_AR_Map_from_version_handle_package_to_version>(up);
+    CHECK(up_ok && up_ok->from_version == "1.0.0" && up_ok->to_version == "1.1.0");
+    CHECK(intents.upgrades.size() == 1 && intents.upgrades[0].from_version == "1.0.0" && intents.upgrades[0].to_version == "1.1.0");
+    auto same = backend.request_upgrade(inv, {.package = "storage-ui", .target_version = std::string("1.0.0")});
+    CHECK(failureOf(same) == ::pm_ui::Error_code::Invalid_request);
 
-    // Clear filter and uninstall
-    (void)backend.set_filter(inv, {.search_text = std::string("")});
-    auto uninst = backend.uninstall_package(inv, {.package = "storage-ui"});
-    CHECK(uninst.has_value());
-    CHECK(intents.confirm_uninstall_calls == 1);
+    auto un = backend.request_uninstall(inv, {.package = "storage-ui"});
+    const auto* un_ok = armOf<::pm_ui::Request_uninstall_response_AR_Map_handle_package_version>(un);
+    CHECK(un_ok && un_ok->version == "1.0.0");
+    CHECK(intents.uninstalls.size() == 1 && intents.uninstalls[0].package_name == "storage-ui");
+    auto not_inst = backend.request_uninstall(inv, {.package = "storage-module"});
+    CHECK(failureOf(not_inst) == ::pm_ui::Error_code::Not_found);
+
+    if (un_ok) {
+        auto c = backend.cancel_request(inv, {.handle = un_ok->handle});
+        CHECK((armOf<::pm_ui::Cancel_request_response_AR_Map_cancelled>(c) != nullptr));
+        CHECK(!intents.cancelled.empty() && intents.cancelled.back() == un_ok->handle);
+    }
+
+    // An approval is followed by a read: the shell carried it out.
+    const int reads = pm.list_calls;
+    if (up_ok) {
+        intents.outcomes[up_ok->handle] = IntentOutcomeRecord{.resolved = true, .approved = true, .resolution = "approved"};
+        if (intents.events.on_rearmed) intents.events.on_rearmed();
+    }
+    CHECK(pm.list_calls > reads);
+
+    // Control: no intents client, no request; consent never fails open.
+    FakePm pm2;
+    seedCatalog(pm2);
+    PackageManagerUiBackend alone(svc, &pm2, nullptr, nullptr);
+    CHECK(alone.refresh(inv, {}).has_value());
+    auto vs2 = alone.get_view_state(inv, {});
+    CHECK(vs2 && !vs2->requests_available);
+    CHECK(failureOf(alone.request_install(inv, {.package = "storage-ui"})) == ::pm_ui::Error_code::Not_connected);
+    CHECK(failureOf(alone.request_install_from_source(inv, {.object = bytesOf("https://releases.logos.co/a.lgx"), .package = "a", .storage = "https"})) ==
+          ::pm_ui::Error_code::Not_connected);
+    CHECK(failureOf(alone.request_uninstall(inv, {.package = "storage-ui"})) == ::pm_ui::Error_code::Not_connected);
+    CHECK(failureOf(alone.request_upgrade(inv, {.package = "storage-ui"})) == ::pm_ui::Error_code::Not_connected);
+    CHECK(failureOf(alone.cancel_request(inv, {.handle = "h1"})) == ::pm_ui::Error_code::Not_connected);
+}
+
+// What the shipped module asks the Runtime for: each `establish_route` request it sends.
+std::mutex g_rc_mu;
+std::vector<std::vector<std::uint8_t>> g_establish_requests;
+
+std::string failureCodeIn(const std::uint8_t* p, std::size_t n) {
+    auto dec = cbor::decode({p, n});
+    if (!dec) return "";
+    const auto* f = dec->find("failure");
+    const auto* c = f ? f->find("code") : nullptr;
+    return c ? std::string(c->text_view()) : "";
 }
 
 void testCAbiDlopen(const char* lib_path) {
+    std::cout << "[abi] the shipped module: its routes' provider and access, and fail-closed requests...\n";
     void* handle = dlopen(lib_path, RTLD_NOW | RTLD_LOCAL);
     CHECK(handle != nullptr);
     if (!handle) {
@@ -256,8 +457,12 @@ void testCAbiDlopen(const char* lib_path) {
     };
 
     struct StubRc {
-        static logos_result_t call(const logos_runtime_control_binding_t*, const char*,
-                                   const std::uint8_t*, std::size_t, std::uint8_t**, std::size_t*) {
+        static logos_result_t call(const logos_runtime_control_binding_t*, const char* method,
+                                   const std::uint8_t* req, std::size_t len, std::uint8_t**, std::size_t*) {
+            if (method != nullptr && std::strcmp(method, "establish_route") == 0) {
+                std::lock_guard lock(g_rc_mu);
+                g_establish_requests.emplace_back(req, req + len);
+            }
             return {LOGOS_ERR_NOT_READY, nullptr, nullptr, 0};
         }
         static void rel_resp(const logos_runtime_control_binding_t*, std::uint8_t*, std::size_t) {}
@@ -374,6 +579,62 @@ void testCAbiDlopen(const char* lib_path) {
     if (resp_ptr) fn_free(ctx, resp_ptr);
     CHECK(!emitted_events.empty());
 
+    // The shipped factory: Package Manager reads on a route of their own, at `package_manager`, asking for
+    // the reads and the watch only. The Runtime is not ready here: the read answers `not-ready`, not an
+    // empty list.
+    resp_ptr = nullptr;
+    resp_len = 0;
+    const logos_result_t r_ref = fn_dispatch(ctx, "refresh", empty_map.data(), empty_map.size(), &resp_ptr, &resp_len);
+    CHECK(r_ref.code == LOGOS_OK && resp_ptr != nullptr);
+    if (resp_ptr) {
+        CHECK(failureCodeIn(resp_ptr, resp_len) == "not-ready");
+        fn_free(ctx, resp_ptr);
+    }
+    {
+        logos::installer::RouteClientOptions at_pm;
+        at_pm.provider = logos::sdk::RouteProviderAddress{"package_manager", std::nullopt};
+        const auto expected = logos::installer::packageManagerReadRoute(at_pm);
+        std::lock_guard lock(g_rc_mu);
+        CHECK(!g_establish_requests.empty());
+        for (const auto& bytes : g_establish_requests) {
+            auto dec = cbor::decode(bytes);
+            CHECK(dec.has_value());
+            if (!dec) continue;
+            const auto* prov = dec->find("provider");
+            const auto* name = prov ? prov->find("provider") : nullptr;
+            CHECK(name && name->text_view() == "package_manager");
+            const auto* access = dec->find("access");
+            const auto* methods = access ? access->find("methods") : nullptr;
+            const auto* subs = access ? access->find("subscribe_events") : nullptr;
+            const auto* pubs = access ? access->find("publish_events") : nullptr;
+            // list_packages, list_installed_packages, inspect_package, watch_installed_packages: no write.
+            CHECK(methods && methods->items().size() == 4u);
+            CHECK(methods && expected.access.methods && methods->items().size() == expected.access.methods->size());
+            if (methods && expected.access.methods) {
+                for (std::size_t i = 0; i < methods->items().size() && i < expected.access.methods->size(); ++i) {
+                    const auto got = methods->items()[i].data();
+                    CHECK(std::equal(got.begin(), got.end(), (*expected.access.methods)[i].begin(),
+                                     (*expected.access.methods)[i].end()));
+                }
+            }
+            CHECK(subs && subs->items().size() == 1u);
+            CHECK(pubs && pubs->items().empty());
+        }
+    }
+
+    // No intents_module instance is configured: a request is refused, never answered as done.
+    const auto inst_req = cbor::encode(cbor::Value::map({
+        {cbor::Value::text("package"), cbor::Value::text("storage-ui")},
+    }));
+    resp_ptr = nullptr;
+    resp_len = 0;
+    const logos_result_t r_inst = fn_dispatch(ctx, "request_install", inst_req.data(), inst_req.size(), &resp_ptr, &resp_len);
+    CHECK(r_inst.code == LOGOS_OK && resp_ptr != nullptr);
+    if (resp_ptr) {
+        CHECK(failureCodeIn(resp_ptr, resp_len) == "not-connected");
+        fn_free(ctx, resp_ptr);
+    }
+
     fn_destroy(ctx);
     dlclose(handle);
 }
@@ -381,7 +642,9 @@ void testCAbiDlopen(const char* lib_path) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    testBackendLogic();
+    testReads();
+    testCatalogLocator();
+    testRequests();
     if (argc >= 2) {
         testCAbiDlopen(argv[1]);
     }
@@ -389,6 +652,6 @@ int main(int argc, char** argv) {
         std::cerr << "PM_UI_BACKEND_TESTS_FAILED: " << g_failures << " assertion(s)\n";
         return 1;
     }
-    std::cout << "PM_UI_BACKEND_TESTS_OK\n";
+    std::cout << "PM_UI_BACKEND_TESTS_OK (" << g_checks << " checks passed)\n";
     return 0;
 }

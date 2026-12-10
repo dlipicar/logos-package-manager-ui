@@ -9,6 +9,7 @@ _module = "package_manager_ui_backend"
 
 pm_ui.error_code =
   "not-connected" /
+  "not-ready" /
   "not-found" /
   "invalid-request" /
   "cancelled" /
@@ -58,6 +59,10 @@ pm_ui.package_row = {
   claimed_signer_name: tstr .size (0..128),
   icon_url: tstr .size (0..512),
   error_message: tstr .size (0..512),
+  ; The request this backend raised for the package, if any: 0 none, 1 waiting for approval, then its
+  ; outcome: 2 approved (the shell carries it out), 3 denied, 4 cancelled, 5 failed, 6 expired.
+  request_state: uint32,
+  request_message: tstr .size (0..512),
 }
 
 ; --- Reactive View State (`LogosCborReplica` Q_PROPERTYs) ---
@@ -68,7 +73,14 @@ pm_ui.get_view_state_response = {
   loading: bool,
   loaded: bool,
   load_error: tstr .size (0..512),
-  installing: bool,
+  ; Requests raised and not settled yet.
+  waiting_requests: uint32,
+  ; Whether requests can be raised at all: false with no intents_module route (consent never fails open).
+  requests_available: bool,
+  ; The UI catalog metadata at the configured locator: 0 not configured, 1 read, 2 not available yet,
+  ; 3 failed (`catalog_error` as the provider gave it).
+  catalog_state: uint32,
+  catalog_error: tstr .size (0..512),
   online: bool,
   download_source: tstr .size (0..64),
   storage_state: tstr .size (0..64),
@@ -94,7 +106,14 @@ pm_ui.view_state_changed_event = {
   ? loading: bool,
   ? loaded: bool,
   ? load_error: tstr .size (0..512),
-  ? installing: bool,
+  ; Requests raised and not settled yet.
+  ? waiting_requests: uint32,
+  ; Whether requests can be raised at all: false with no intents_module route (consent never fails open).
+  ? requests_available: bool,
+  ; The UI catalog metadata at the configured locator: 0 not configured, 1 read, 2 not available yet,
+  ; 3 failed (`catalog_error` as the provider gave it).
+  ? catalog_state: uint32,
+  ? catalog_error: tstr .size (0..512),
   ? online: bool,
   ? download_source: tstr .size (0..64),
   ? storage_state: tstr .size (0..64),
@@ -216,45 +235,57 @@ pm_ui.verify_package_response =
   } /
   { failure: pm_ui.failure }
 
-pm_ui.install_package_request = {
+; Installing, upgrading and removing are the shell's. Each of these raises a confirmation with
+; intents_module (`confirm_install`, `confirm_upgrade`, `confirm_uninstall`) and answers its handle at
+; once; `request_settled_event` follows with the outcome. Nothing here writes the package store.
+pm_ui.request_install_request = {
   package: tstr .size (1..128),
   ? version: tstr .size (1..128),
   ? repository_url: tstr .size (0..512),
 }
-
-pm_ui.install_package_response =
-  { package: tstr .size (1..128), version: tstr .size (0..128), outcome: uint32 } /
+pm_ui.request_install_response =
+  { package: tstr .size (1..128), version: tstr .size (0..128), handle: tstr .size (1..128) } /
   { failure: pm_ui.failure }
 
-; Standalone immediate install via explicit immutable source ([BC-C9])
-pm_ui.install_from_source_request = {
+; An install from an `lgx` address ([BC-C9]): never a file on this machine.
+pm_ui.request_install_from_source_request = {
   package: tstr .size (1..128),
-  source_kind: pm_ui.source_kind,
   storage: tstr .size (1..128),
   object: bstr .size (1..4096),
   ? version: tstr .size (1..128),
 }
-
-pm_ui.install_from_source_response =
-  { package: tstr .size (1..128), version: tstr .size (0..128), outcome: uint32 } /
+pm_ui.request_install_from_source_response =
+  { package: tstr .size (1..128), version: tstr .size (0..128), handle: tstr .size (1..128) } /
   { failure: pm_ui.failure }
 
-pm_ui.update_package_request = {
+; Not offered by the views yet: upgrades come in a later release.
+pm_ui.request_upgrade_request = {
   package: tstr .size (1..128),
   ? target_version: tstr .size (1..128),
   ? repository_url: tstr .size (0..512),
 }
-
-pm_ui.update_package_response =
-  { package: tstr .size (1..128), version: tstr .size (0..128), outcome: uint32 } /
+pm_ui.request_upgrade_response =
+  {
+    package: tstr .size (1..128),
+    from_version: tstr .size (1..128),
+    to_version: tstr .size (1..128),
+    handle: tstr .size (1..128),
+  } /
   { failure: pm_ui.failure }
 
-pm_ui.uninstall_package_request = {
+pm_ui.request_uninstall_request = {
   package: tstr .size (1..128),
 }
+pm_ui.request_uninstall_response =
+  { package: tstr .size (1..128), version: tstr .size (0..128), handle: tstr .size (1..128) } /
+  { failure: pm_ui.failure }
 
-pm_ui.uninstall_package_response =
-  { package: tstr .size (1..128), outcome: uint32 } /
+; Withdraws a request this backend raised and that has not settled.
+pm_ui.cancel_request_request = {
+  handle: tstr .size (1..128),
+}
+pm_ui.cancel_request_response =
+  { cancelled: bool } /
   { failure: pm_ui.failure }
 
 pm_ui.get_package_details_request = {
@@ -330,12 +361,16 @@ pm_ui.answer_reveal_response = {
 
 ; --- Typed Map-Valued Events (BC-C3 Compliant, Zero _sensitive Fields) ---
 
-pm_ui.operation_progress_event = {
-  progress_type: uint32,
-  package_name: tstr .size (1..128),
-  completed: uint32,
-  total: uint32,
-  success: bool,
+; A request this backend raised has settled. `kind`: 0 install, 1 upgrade, 2 uninstall.
+; `resolution`: "approved", "denied", "cancelled", "failed" or "expired"; `error` is the responder's
+; (or intents_module's) words when it failed.
+pm_ui.request_settled_event = {
+  handle: tstr .size (1..128),
+  package: tstr .size (1..128),
+  version: tstr .size (0..128),
+  kind: uint32,
+  resolution: tstr .size (1..32),
+  approved: bool,
   error: tstr .size (0..512),
 }
 

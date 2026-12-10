@@ -2,6 +2,7 @@
   "nodes": {
     "basecamp-installer-common": {
       "inputs": {
+        "logos-core-nim": "logos-core-nim",
         "logos-sdk-common": [
           "basecamp-installer-common",
           "logos-sdk-cpp",
@@ -20,21 +21,39 @@
         ]
       },
       "locked": {
-        "lastModified": 1796677199,
-        "narHash": "sha256-vePPyFQBq2uiqjR3MckyyMl/QKQORrIGovqol4XIs/g=",
+        "lastModified": 1796878284,
+        "narHash": "sha256-rSngBHD4Djx0kIKw5J2xpNkWdc+HQeVyJQhaMP9/rCs=",
+        "ref": "bc-apps/clients",
+        "rev": "31419f330cf831ac86a953bf93e6324c4c4b0dc5",
+        "revCount": 39,
+        "type": "git",
+        "url": "file:///Volumes/lcn-apfs/bc-apps/basecamp-installer-common"
+      },
+      "original": {
+        "ref": "bc-apps/clients",
+        "rev": "31419f330cf831ac86a953bf93e6324c4c4b0dc5",
+        "type": "git",
+        "url": "file:///Volumes/lcn-apfs/bc-apps/basecamp-installer-common"
+      }
+    },
+    "logos-core-nim": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796606004,
+        "narHash": "sha256-odM2fHq08dR1FUVsZWbgNiq4H83p4fBD0PXl7kNL3eI=",
         "owner": "logos-co",
-        "repo": "basecamp-installer-common",
-        "rev": "c0220d83235cd4dfb9035b1b8366f1e220ea679d",
+        "repo": "logos-core-nim",
+        "rev": "d8f754ccd553f42e6cd0d87668da932daf3e7cbb",
         "type": "github"
       },
       "original": {
         "owner": "logos-co",
-        "ref": "logos-core-nim",
-        "repo": "basecamp-installer-common",
+        "repo": "logos-core-nim",
+        "rev": "d8f754ccd553f42e6cd0d87668da932daf3e7cbb",
         "type": "github"
       }
     },
-    "logos-core-nim": {
+    "logos-core-nim_2": {
       "inputs": {
         "logos-sdk-common": [
           "logos-sdk-common"
@@ -1444,18 +1463,19 @@
         ]
       },
       "locked": {
-        "lastModified": 1796514358,
-        "narHash": "sha256-Cjkte0MqP35ULt9Ot7R5nN0KstLAp4VDMR8p/qS6cc8=",
-        "owner": "logos-co",
-        "repo": "logos-sdk-cpp",
-        "rev": "25e33c3eb0cb4cb97b3d798373dee7a791fa68ff",
-        "type": "github"
+        "lastModified": 1796877657,
+        "narHash": "sha256-Ha4CKh2qslpaZNA+Y/qpYCEY47q45B0OA1J8JtADCIQ=",
+        "ref": "step12/access-roots",
+        "rev": "af8508caa8660205b712a95864ed54c3b17b1dbd",
+        "revCount": 99,
+        "type": "git",
+        "url": "file:///Volumes/lcn-apfs/bc-apps/sdk-cpp-roots"
       },
       "original": {
-        "owner": "logos-co",
-        "repo": "logos-sdk-cpp",
-        "rev": "25e33c3eb0cb4cb97b3d798373dee7a791fa68ff",
-        "type": "github"
+        "ref": "step12/access-roots",
+        "rev": "af8508caa8660205b712a95864ed54c3b17b1dbd",
+        "type": "git",
+        "url": "file:///Volumes/lcn-apfs/bc-apps/sdk-cpp-roots"
       }
     },
     "logos-sdk-nim": {
@@ -2448,7 +2468,7 @@
     "root": {
       "inputs": {
         "basecamp-installer-common": "basecamp-installer-common",
-        "logos-core-nim": "logos-core-nim",
+        "logos-core-nim": "logos-core-nim_2",
         "logos-module-builder": "logos-module-builder",
         "logos-sdk-common": [
           "logos-sdk-cpp",

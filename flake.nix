@@ -2,7 +2,11 @@
   description = "logos-package-manager-ui v2 — Sandboxed Qt-free C++20 package_manager_ui_backend + pure QML views packaged as signed LGX v1";
 
   inputs = {
-    logos-sdk-cpp.url = "github:logos-co/logos-sdk-cpp/25e33c3eb0cb4cb97b3d798373dee7a791fa68ff";
+    # LOCAL PIN until it merges into logos-sdk-cpp master: step12/access-roots af8508c, which is master
+    # 30b904e (generated clients carry their contract root and schema response, `route_request()`;
+    # 128-bit request keys, G339) plus each method's and event's declaration root for a route's
+    # `access`. Then the master revision on GitHub. logos-sdk-common follows it (v0.1.11).
+    logos-sdk-cpp.url = "git+file:///Volumes/lcn-apfs/bc-apps/sdk-cpp-roots?ref=step12/access-roots&rev=af8508caa8660205b712a95864ed54c3b17b1dbd";
     logos-sdk-common.follows = "logos-sdk-cpp/logos-sdk-common";
     nixpkgs.follows = "logos-sdk-cpp/nixpkgs";
     logos-core-nim = {
@@ -24,8 +28,9 @@
       inputs.logos-view-module-v2.follows = "logos-view-module";
       inputs.logos-view-module-runtime-v2.follows = "logos-view-module-runtime";
     };
+    # LOCAL PIN until it is pushed: the reading half and the typed route clients (bc-apps/clients 31419f3).
     basecamp-installer-common = {
-      url = "github:logos-co/basecamp-installer-common/logos-core-nim";
+      url = "git+file:///Volumes/lcn-apfs/bc-apps/basecamp-installer-common?ref=bc-apps/clients&rev=31419f330cf831ac86a953bf93e6324c4c4b0dc5";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
       inputs.logos-view-module.follows = "logos-view-module";
     };
