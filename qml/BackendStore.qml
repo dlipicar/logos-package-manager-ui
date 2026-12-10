@@ -15,7 +15,15 @@ QtObject {
     property var packagesModel: logos.model(moduleName, "packages", true)
 
     // ─── Properties: reactive view state (bound from get_view_state + view_state_changed_event) ───
-    readonly property bool isInstalling: backend ? !!backend.installing : false
+    // Requests this backend raised that the person has not answered yet. Installing is the shell's:
+    // the backend only asks (confirm_install / confirm_uninstall through intents_module).
+    readonly property int waitingRequests: backend ? (backend.waitingRequests || 0) : 0
+    // False with no intents_module route: nothing can be asked, so nothing is offered as done.
+    readonly property bool requestsAvailable: backend ? backend.requestsAvailable === true : false
+    // The UI catalog metadata at the configured locator: 0 not configured, 1 read, 2 not available
+    // yet, 3 failed (catalogError as the provider gave it).
+    readonly property int catalogState: backend ? (backend.catalogState || 0) : 0
+    readonly property string catalogError: backend ? (backend.catalogError || "") : ""
     readonly property bool isLoading: backend ? !!backend.loading : false
     readonly property bool loadFailed: !!backend && backend.loaded !== true
                                        && !!backend.loadError && !isLoading
@@ -147,12 +155,17 @@ QtObject {
                 d.selectedPackageDetails = ev || ({})
             }
 
-            function onOperationProgress(ev) {
-                if (!ev || ev.success || !ev.error) return
-                var pkg = ev.package_name || ev.packageName || ""
-                d.lastMessage = pkg.length > 0
-                    ? qsTr("%1: %2").arg(pkg).arg(ev.error)
-                    : ev.error
+            // A request settled: its outcome. The row's own state says "waiting for approval" until
+            // then. An approval is carried out by the shell; the list follows what it installs.
+            function onRequestSettled(ev) {
+                if (!ev || ev.approved) return
+                var pkg = ev.package || ""
+                var what = ev.resolution === "denied" ? qsTr("not approved")
+                         : ev.resolution === "cancelled" ? qsTr("cancelled")
+                         : ev.resolution === "expired" ? qsTr("not answered in time")
+                         : qsTr("failed")
+                var text = ev.error ? qsTr("%1 (%2)").arg(what).arg(ev.error) : what
+                d.lastMessage = pkg.length > 0 ? qsTr("%1: %2").arg(pkg).arg(text) : text
             }
 
             function onErrorOccurred(ev) {
@@ -175,20 +188,14 @@ QtObject {
         logos.watch(backend.refresh({}), function() {}, function(err) { d.onCallError("", err) })
     }
 
-    function installLocalPackage(fileUrl) {
-        if (!backend || !fileUrl) return
-        var raw = String(fileUrl)
-        var name = raw.split("/").pop().replace(/\.lgx$/i, "") || "local-package"
-        logos.watch(
-            backend.installFromSource({
-                package: name,
-                source_kind: "lgx",
-                storage: "local",
-                object: raw
-            }),
-            function() {},
-            function(err) { d.onCallError(name, err) }
-        )
+    // An install from an `lgx` address (never a file on this machine): asks the person, answers the
+    // handle. No view offers it yet.
+    function installFromAddress(name, storage, object, version) {
+        if (!backend || !name || !storage || !object) return
+        var req = { package: name, storage: storage, object: object }
+        if (version) req.version = version
+        logos.watch(backend.requestInstallFromSource(req), function() {},
+                    function(err) { d.onCallError(name, err) })
     }
 
     function runSelectedActions() {}
@@ -254,35 +261,22 @@ QtObject {
     function clearSelectedDetails() { d.selectedPackageDetails = ({}) }
     function reloadPackage(i) { refreshCatalog() }
 
-    // ─── Per-row actions ───
+    // ─── Per-row actions: requests to the person, answered with a handle ───
     function installPackage(i) {
         var r = d.row(i)
         if (!backend || !r) return
         logos.watch(
-            backend.installPackage({ package: r.name, version: r.version, repository_url: r.repositoryUrl }),
+            backend.requestInstall({ package: r.name, version: r.version, repository_url: r.repositoryUrl }),
             function() {},
             function(err) { d.onCallError(r.name, err) }
         )
     }
-
-    function upgradePackage(i) {
-        var r = d.row(i)
-        if (!backend || !r) return
-        logos.watch(
-            backend.updatePackage({ package: r.name, target_version: r.version, repository_url: r.repositoryUrl }),
-            function() {},
-            function(err) { d.onCallError(r.name, err) }
-        )
-    }
-
-    function downgradePackage(i) { upgradePackage(i) }
-    function reinstallPackage(i) { upgradePackage(i) }
 
     function uninstallPackage(i) {
         var r = d.row(i)
         if (!backend || !r) return
         logos.watch(
-            backend.uninstallPackage({ package: r.name }),
+            backend.requestUninstall({ package: r.name }),
             function() {},
             function(err) { d.onCallError(r.name, err) }
         )
@@ -295,11 +289,11 @@ QtObject {
         case PackageManagerUi.Retry:
             installPackage(i); break
         case PackageManagerUi.Upgrade:
-            upgradePackage(i); break
         case PackageManagerUi.Downgrade:
-            downgradePackage(i); break
         case PackageManagerUi.Reinstall:
-            reinstallPackage(i); break
+            // [Owner 2026-12-10] Not offered until the shell can carry one out.
+            d.lastMessage = qsTr("Upgrades come in a later release.")
+            break
         default: break
         }
     }

@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Dialogs
 import QtQuick.Layouts
 
 import Logos.Theme
@@ -90,6 +89,30 @@ Rectangle {
                     : LogosNotice.Info
             title: notice ? notice.title : ""
             message: notice ? notice.message : ""
+        }
+
+        // ─── Catalog notice ── the catalog's names and icons come from the locator this backend's
+        // configuration gives, read once per reload. Not ready yet, or refused (an unlisted host,
+        // say), is said as the provider said it.
+        LogosNotice {
+            objectName: "pmui.catalogNotice"
+            Layout.fillWidth: true
+            shown: store.catalogState === 2 || store.catalogState === 3
+            severity: store.catalogState === 3 ? LogosNotice.Warning : LogosNotice.Info
+            title: store.catalogState === 2 ? qsTr("Catalog not available yet")
+                                             : qsTr("Couldn't read the catalog")
+            message: store.catalogState === 3 ? store.catalogError : ""
+        }
+
+        // ─── Requests notice ── installing asks you in Basecamp first; with no way to ask, nothing
+        // is installed or removed from here.
+        LogosNotice {
+            objectName: "pmui.requestsNotice"
+            Layout.fillWidth: true
+            shown: !!store.backend && store.backend.loaded === true && !store.requestsAvailable
+            severity: LogosNotice.Info
+            title: qsTr("Installing is not available")
+            message: qsTr("Basecamp's approvals are not connected to this view.")
         }
 
         // ─── Dev-build notice ── published packages are portable, so a dev
@@ -194,7 +217,6 @@ Rectangle {
                             Layout.rightMargin: Theme.spacing.medium
                             Layout.minimumWidth: 0
 
-                            isInstalling: store.isInstalling
                             isLoading: store.isLoading
                             // Bulk action surface (Run Actions button + the
                             // post-confirm popup) is intentionally hidden —
@@ -217,7 +239,6 @@ Rectangle {
                             onCategorySelected: function(i) { store.selectCategory(i) }
                             onTypeSelected: function(i) { store.selectType(i) }
                             onReloadClicked: store.refreshCatalog()
-                            onInstallLocalClicked: installLocalDialog.open()
                             onStateRequested: function(state) { store.setInstallStateFilter(state) }
                             onRepositoriesClicked: store.navigateToRepositories()
                         }
@@ -420,16 +441,6 @@ Rectangle {
     //     id: runActionsConfirm
     //     onConfirmed: store.runSelectedActions()
     // }
-
-    // ── Local .lgx picker ─────────────────────────────────────────
-    FileDialog {
-        id: installLocalDialog
-        objectName: "pmui.installLocalDialog"
-        title: qsTr("Select LGX Package to Install")
-        modality: Qt.NonModal
-        nameFilters: [qsTr("LGX Package (*.lgx)"), qsTr("All Files (*)")]
-        onAccepted: store.installLocalPackage(selectedFile)
-    }
 
     // Provider side of `packages.show` / `packages.install`, which intents_module
     // delivers to the backend. The waiter lives in Panels — this is just the

@@ -23,7 +23,6 @@ LogosItemLayout {
     id: root
     objectName: "pmui.tableHeader"
 
-    property bool isInstalling: false
     property bool isLoading: false
     // Number of selected rows that resolve to a runnable RowAction
     // (anything other than NoOp / NotAvailable). Drives the
@@ -58,7 +57,6 @@ LogosItemLayout {
     signal reloadClicked()
     // Click on "Install Local Package". The parent QML owns the file picker —
     // this signal only says the user asked for one.
-    signal installLocalClicked()
     // Click on the new bulk button. The parent QML is responsible for
     // opening the confirm-summary popup (driven by `actionSummary`) and
     // calling `BackendStore.runSelectedActions()` on confirm; this
@@ -172,22 +170,6 @@ LogosItemLayout {
             }
 
             LogosButton {
-                id: installLocalBtn
-                objectName: "pmui.installLocalButton"
-                Layout.preferredWidth: 180
-                Layout.preferredHeight: Theme.size.controlLarge
-                radius: Theme.spacing.radiusLarge
-                text: qsTr("Install Local Package")
-                leadingIcon.source: LogosIcons.install
-                leadingIcon.size: 18
-                // An install running leaves this, and Manage Repositories: a
-                // local install waits its turn behind it, and the repositories
-                // are Basecamp's Settings. Reload waits for it to end.
-                enabled: !root.isLoading
-                onClicked: root.installLocalClicked()
-            }
-
-            LogosButton {
                 id: reloadBtn
                 objectName: "pmui.reloadButton"
                 Layout.preferredWidth: 130
@@ -196,7 +178,7 @@ LogosItemLayout {
                 text: qsTr("Reload")
                 leadingIcon.source: LogosIcons.refresh
                 leadingIcon.size: 18
-                enabled: !root.isInstalling && !root.isLoading
+                enabled: !root.isLoading
                 onClicked: root.reloadClicked()
             }
 
@@ -222,7 +204,7 @@ LogosItemLayout {
                 text: root.runnableActionCount > 0
                       ? qsTr("Run Actions (%1)").arg(root.runnableActionCount)
                       : qsTr("Run Actions")
-                enabled: root.runnableActionCount > 0 && !root.isInstalling
+                enabled: root.runnableActionCount > 0
                 onClicked: root.runActionsClicked()
             }
 
@@ -237,16 +219,9 @@ LogosItemLayout {
                 LogosMenuSeparator {}
 
                 LogosMenuItem {
-                    objectName: "pmui.moreInstallLocalItem"
-                    text: qsTr("Install Local Package…")
-                    enabled: !root.isLoading
-                    onTriggered: root.installLocalClicked()
-                }
-
-                LogosMenuItem {
                     objectName: "pmui.moreReloadItem"
                     text: qsTr("Reload")
-                    enabled: !root.isInstalling && !root.isLoading
+                    enabled: !root.isLoading
                     onTriggered: root.reloadClicked()
                 }
 

@@ -59,7 +59,7 @@ async function storeEvaluator(app) {
 function waitForIdle(app, description) {
   return app.waitFor(
     async () => {
-      if (await storeProperty(app, "isInstalling")) throw new Error("an install is still running");
+      if ((await storeProperty(app, "waitingRequests")) > 0) throw new Error("a request is still waiting");
     },
     { timeout: 30000, interval: 500, description }
   );
@@ -91,21 +91,17 @@ test("smoke: top-bar action labels render", async (app) => {
   await app.expectTexts(["Install Local Package", "Reload", "Manage Repositories"]);
 });
 
-test("structure: install-local button is present and enabled", async (app) => {
+test("structure: no install from a file on this machine", async (app) => {
   await waitForPmuiLoaded(app);
   await waitForCatalogLoaded(app);
 
-  const res = await app.findByProperty("objectName", "pmui.installLocalButton");
-  if (res.error || !res.matches || res.matches.length === 0) {
-    throw new Error('No object found with objectName "pmui.installLocalButton"');
+  // A source is an lgx address only (never a local file): the button and its menu item are gone.
+  for (const name of ["pmui.installLocalButton", "pmui.moreInstallLocalItem", "pmui.installLocalDialog"]) {
+    const res = await app.findByProperty("objectName", name);
+    if (!res.error && res.matches && res.matches.length > 0) {
+      throw new Error(`"${name}" is still present`);
+    }
   }
-  const enabled = await propertyOf(app, res.matches[0].id, "enabled");
-  if (enabled !== true) {
-    throw new Error(`install-local button should be enabled when idle, got ${enabled}`);
-  }
-  // Deliberately NOT clicking: the click opens a native file dialog, and the
-  // install behind it needs a host to service the `basecamp.packages.confirm_*`
-  // intent. Neither is available here.
 });
 
 test("failure notice: a message surfaces and can be dismissed", async (app) => {
@@ -216,13 +212,17 @@ test("store: exposes the documented properties with sane defaults", async (app) 
 
   // Values depend on fixture; only types and existence are pinned here.
   const isLoading = await storeProperty(app, "isLoading");
-  const isInstalling = await storeProperty(app, "isInstalling");
+  const waitingRequests = await storeProperty(app, "waitingRequests");
+  const requestsAvailable = await storeProperty(app, "requestsAvailable");
+  const catalogState = await storeProperty(app, "catalogState");
   const pageSize = await storeProperty(app, "pageSize");
   const currentPage = await storeProperty(app, "currentPage");
   const repositoryCount = await storeProperty(app, "repositoryCount");
 
   if (typeof isLoading   !== "boolean") throw new Error(`isLoading not boolean: ${isLoading}`);
-  if (typeof isInstalling !== "boolean") throw new Error(`isInstalling not boolean: ${isInstalling}`);
+  if (typeof waitingRequests !== "number") throw new Error(`waitingRequests not number: ${waitingRequests}`);
+  if (typeof requestsAvailable !== "boolean") throw new Error(`requestsAvailable not boolean: ${requestsAvailable}`);
+  if (typeof catalogState !== "number") throw new Error(`catalogState not number: ${catalogState}`);
   if (typeof pageSize    !== "number")  throw new Error(`pageSize not number: ${pageSize}`);
   if (typeof currentPage !== "number")  throw new Error(`currentPage not number: ${currentPage}`);
   if (typeof repositoryCount !== "number") throw new Error(`repositoryCount not number: ${repositoryCount}`);
@@ -250,7 +250,7 @@ test("store: exposes the documented properties with sane defaults", async (app) 
   }
 });
 
-test("store: idle state — not installing once catalog has loaded", async (app) => {
+test("store: idle state — no request waiting once catalog has loaded", async (app) => {
   await waitForPmuiLoaded(app);
   await app.waitFor(
     async () => {
@@ -259,8 +259,8 @@ test("store: idle state — not installing once catalog has loaded", async (app)
     },
     { timeout: 20000, interval: 500, description: "catalog to finish loading" }
   );
-  const isInstalling = await storeProperty(app, "isInstalling");
-  if (isInstalling) throw new Error("isInstalling should be false at idle");
+  const waiting = await storeProperty(app, "waitingRequests");
+  if (waiting !== 0) throw new Error(`waitingRequests should be 0 at idle, got ${waiting}`);
 });
 
 test("search: typing into the search bar updates store.searchText", async (app) => {

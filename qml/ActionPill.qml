@@ -53,6 +53,12 @@ Control {
                                              : PackageManagerUi.NoOp
     readonly property int installStatus: modelData ? (modelData.installStatus | 0) : 0
     readonly property bool installing: installStatus === PackageManagerUi.Installing
+    // A request this backend raised, not answered yet (`request_state` 1).
+    readonly property bool waiting: !!modelData && (modelData.requestState | 0) === 1
+    // [Owner 2026-12-10] Upgrades, downgrades and reinstalls come in a later release.
+    readonly property bool later: action === PackageManagerUi.Upgrade
+                                  || action === PackageManagerUi.Downgrade
+                                  || action === PackageManagerUi.Reinstall
     // Waiting behind another install: nothing of its own has started.
     readonly property bool queued: installing && !!modelData && modelData.queued === true
     // An uninstall approved, waiting its turn or being removed.
@@ -64,7 +70,7 @@ Control {
                                     && action !== PackageManagerUi.NoOp
                                     && action !== PackageManagerUi.NotAvailable
                                     && action !== PackageManagerUi.Retry
-    readonly property bool runnable: !installing && !removing && !blocked
+    readonly property bool runnable: !installing && !removing && !blocked && !waiting && !later
                                       && action !== PackageManagerUi.NoOp
                                       && action !== PackageManagerUi.NotAvailable
     readonly property real downloadReceived: modelData ? (modelData.downloadReceived || 0) : 0
@@ -86,7 +92,10 @@ Control {
     // The tooltip's text, for a place that shows it without hovering: what
     // clicking would change, or why it can't run. None while it is removed:
     // the version it would move to isn't coming.
-    readonly property string helpText: removing ? "" : d.tooltipText(modelData, action)
+    readonly property string helpText: removing ? ""
+                                     : waiting ? qsTr("Waiting for your approval in Basecamp.")
+                                     : later ? qsTr("Upgrades come in a later release.")
+                                     : d.tooltipText(modelData, action)
 
     QtObject {
         id: d
@@ -98,6 +107,8 @@ Control {
                 return Stages.progressWord({ queued: root.queued, transport: root.transport,
                                              received: root.downloadReceived,
                                              total: root.downloadTotal })
+            if (root.waiting)
+                return qsTr("Waiting for approval")
             if (root.removing)
                 return Stages.stageWord(root.stage)
             if (root.blocked)
