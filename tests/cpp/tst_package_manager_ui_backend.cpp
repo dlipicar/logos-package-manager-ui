@@ -2,6 +2,8 @@
 // for `package_manager_ui_backend` (Qt-free, placement: "sandbox", permissions: []).
 #include "PackageManagerBackend.hpp"
 
+#include "logos_types.h"
+
 #include <logos/installer/core/Blake3.hpp>
 #include <logos/sdk/abi.hpp>
 #include <logos/sdk/cbor.hpp>
@@ -334,8 +336,8 @@ void testRequests() {
 
     // Settled: the outcome, pulled once intents_module names the handle.
     intents.outcomes["h1"] = IntentOutcomeRecord{.resolved = true, .approved = false, .resolution = "denied"};
-    CHECK(static_cast<bool>(intents.events.on_settled));
-    if (intents.events.on_settled) intents.events.on_settled("h1");
+    CHECK(static_cast<bool>(intents.events.on_check));
+    if (intents.events.on_check) intents.events.on_check("h1");
     row = rowNamed(backend, inv, "storage-ui");
     CHECK(row && row->request_state == 3 && row->request_message == "denied");
     vs = backend.get_view_state(inv, {});
@@ -389,7 +391,7 @@ void testRequests() {
     const int reads = pm.list_calls;
     if (up_ok) {
         intents.outcomes[up_ok->handle] = IntentOutcomeRecord{.resolved = true, .approved = true, .resolution = "approved"};
-        if (intents.events.on_rearmed) intents.events.on_rearmed();
+        if (intents.events.on_check) intents.events.on_check(up_ok->handle);
     }
     CHECK(pm.list_calls > reads);
 
@@ -406,6 +408,65 @@ void testRequests() {
     CHECK(failureOf(alone.request_uninstall(inv, {.package = "storage-ui"})) == ::pm_ui::Error_code::Not_connected);
     CHECK(failureOf(alone.request_upgrade(inv, {.package = "storage-ui"})) == ::pm_ui::Error_code::Not_connected);
     CHECK(failureOf(alone.cancel_request(inv, {.handle = "h1"})) == ::pm_ui::Error_code::Not_connected);
+}
+
+// [G1048] Where the routes go comes from the configuration, field by field, and from nothing else.
+void testConfiguration() {
+    std::cout << "[config] each route goes where the configuration names, and only there...\n";
+    ::pm_ui_config::Config full;
+    full.intents = "cfg_intents";
+    ::pm_ui_config::Catalog catalog;
+    catalog.provider = "cfg_store";
+    catalog.locator = {0x01, 0x02, 0x03};
+    full.catalog = catalog;
+    full.package_manager = "cfg_pm";
+    const auto s = settingsOf(full);
+    CHECK(s.intents_provider == std::optional<std::string>("cfg_intents"));
+    CHECK(s.catalog_provider == std::optional<std::string>("cfg_store"));
+    CHECK((s.catalog_locator == std::vector<std::uint8_t>{0x01, 0x02, 0x03}));
+    CHECK(s.package_manager_provider == std::optional<std::string>("cfg_pm"));
+    const auto r = routeOptionsOf(s);
+    CHECK(r.package_manager.provider && r.package_manager.provider->provider == "cfg_pm");
+    CHECK(r.storage_fetch && r.storage_fetch->provider && r.storage_fetch->provider->provider == "cfg_store");
+    CHECK(r.intents && r.intents->provider && r.intents->provider->provider == "cfg_intents");
+    // The route requests carry them.
+    CHECK(packageManagerReadRoute(r.package_manager).provider->provider == "cfg_pm");
+    CHECK(storageFetchReadRoute(*r.storage_fetch).provider->provider == "cfg_store");
+    CHECK(intentsRequestRoute(*r.intents, false).provider->provider == "cfg_intents");
+
+    // Only the intents instance: the Package Manager's route names no provider (the Runtime picks), and
+    // no catalog is read.
+    ::pm_ui_config::Config bare;
+    bare.intents = "cfg_intents";
+    const auto b = settingsOf(bare);
+    CHECK(b.intents_provider == std::optional<std::string>("cfg_intents"));
+    CHECK(!b.package_manager_provider.has_value());
+    CHECK(!b.catalog_provider.has_value() && b.catalog_locator.empty());
+    const auto rb = routeOptionsOf(b);
+    CHECK(!rb.package_manager.provider.has_value());
+    CHECK(!packageManagerReadRoute(rb.package_manager).provider.has_value());
+    CHECK(!rb.storage_fetch.has_value());
+    CHECK(rb.intents && rb.intents->provider->provider == "cfg_intents");
+
+    // No settings at all (tests' backends): no intents route, so no request.
+    CHECK(!routeOptionsOf(BackendSettings{}).intents.has_value());
+}
+
+// A `logos.module_configuration.configuration_input` (CONFIG §6) for this module's schema, as the Runtime
+// hands one to `init`; the roots from the generated header.
+std::vector<std::uint8_t> configInput(const std::vector<std::uint8_t>& value) {
+    const auto& roots = logos::sdk::gen::desc_package_manager_ui_backend::configuration_roots;
+    std::vector<cbor::Entry> commit;
+    commit.push_back({cbor::Value::text("commitment_model"), cbor::Value::text(LOGOS_SCHEMA_COMMITMENT_COMMITMENT_MODEL_LITERAL)});
+    commit.push_back({cbor::Value::text("hash_profile"), cbor::Value::text(LOGOS_SCHEMA_COMMITMENT_HASH_PROFILE_LITERAL)});
+    commit.push_back({cbor::Value::text("hash_suite"), cbor::Value::text(LOGOS_SCHEMA_COMMITMENT_HASH_SUITE_LITERAL)});
+    commit.push_back({cbor::Value::text("schema_root"), cbor::Value::bytes(roots.schema_root)});
+    commit.push_back({cbor::Value::text("schema_subtree_root"), cbor::Value::bytes(roots.subtree_root)});
+    std::vector<cbor::Entry> env;
+    env.push_back({cbor::Value::text("schema_commitment"), cbor::Value::map(std::move(commit))});
+    env.push_back({cbor::Value::text("value"), cbor::Value::bytes(value)});
+    env.push_back({cbor::Value::text("value_revision"), cbor::Value::uint(1u)});
+    return cbor::encode(cbor::Value::map(std::move(env)));
 }
 
 // What the shipped module asks the Runtime for: each `establish_route` request it sends.
@@ -540,9 +601,36 @@ void testCAbiDlopen(const char* lib_path) {
     init_in.publish_user_data = &emitted_events;
     init_in.invocation_access = logos_invocation_access_t{&inv_ctx, &StubRc::current};
 
+    // [G1048] The configuration is required: without one, or with a value the schema refuses, init fails.
+    {
+        void* none = nullptr;
+        const logos_result_t r = fn_init(&init_in, &none);
+        CHECK(r.code != LOGOS_OK && none == nullptr);
+        if (none) fn_destroy(none);
+    }
+    {
+        const auto bad = configInput(cbor::encode(cbor::Value::map({{cbor::Value::text("intents"), cbor::Value::uint(7)}})));
+        init_in.configuration_cbor = bad.data();
+        init_in.configuration_cbor_len = bad.size();
+        void* c = nullptr;
+        const logos_result_t r = fn_init(&init_in, &c);
+        CHECK(r.code != LOGOS_OK && c == nullptr);
+        if (c) fn_destroy(c);
+    }
+
+    ::pm_ui_config::Config cfg;
+    cfg.intents = "cfg_intents";
+    cfg.package_manager = "cfg_pm";
+    const auto cfg_bytes = configInput(*logos::sdk::encode(cfg));
+    init_in.configuration_cbor = cfg_bytes.data();
+    init_in.configuration_cbor_len = cfg_bytes.size();
     void* ctx = nullptr;
     const logos_result_t r_init = fn_init(&init_in, &ctx);
     CHECK(r_init.code == LOGOS_OK && ctx != nullptr);
+    if (!ctx) {
+        dlclose(handle);
+        return;
+    }
 
     const auto empty_map = cbor::encode(cbor::Value::map({}));
     std::uint8_t* resp_ptr = nullptr;
@@ -579,8 +667,8 @@ void testCAbiDlopen(const char* lib_path) {
     if (resp_ptr) fn_free(ctx, resp_ptr);
     CHECK(!emitted_events.empty());
 
-    // The shipped factory: Package Manager reads on a route of their own, at `package_manager`, asking for
-    // the reads and the watch only. The Runtime is not ready here: the read answers `not-ready`, not an
+    // The shipped factory: Package Manager reads on a route of their own, at the configured instance, asking
+    // for the reads and the watch only. The Runtime is not ready here: the read answers `not-ready`, not an
     // empty list.
     resp_ptr = nullptr;
     resp_len = 0;
@@ -592,7 +680,7 @@ void testCAbiDlopen(const char* lib_path) {
     }
     {
         logos::installer::RouteClientOptions at_pm;
-        at_pm.provider = logos::sdk::RouteProviderAddress{"package_manager", std::nullopt};
+        at_pm.provider = logos::sdk::RouteProviderAddress{"cfg_pm", std::nullopt};
         const auto expected = logos::installer::packageManagerReadRoute(at_pm);
         std::lock_guard lock(g_rc_mu);
         // Each request the shipped module sent (the watch thread adds some, so how many varies):
@@ -602,7 +690,7 @@ void testCAbiDlopen(const char* lib_path) {
             if (!dec) return "not CBOR";
             const auto* prov = dec->find("provider");
             const auto* name = prov ? prov->find("provider") : nullptr;
-            if (!name || name->text_view() != "package_manager") return "provider is not package_manager";
+            if (!name || name->text_view() != "cfg_pm") return "provider is not the configured cfg_pm";
             const auto* access = dec->find("access");
             const auto* methods = access ? access->find("methods") : nullptr;
             const auto* subs = access ? access->find("subscribe_events") : nullptr;
@@ -630,7 +718,8 @@ void testCAbiDlopen(const char* lib_path) {
         CHECK(problem.empty());
     }
 
-    // No intents_module instance is configured: a request is refused, never answered as done.
+    // The intents instance is configured, and the Package Manager is not ready: the request stops at the
+    // package's check, and is refused, never answered as done.
     const auto inst_req = cbor::encode(cbor::Value::map({
         {cbor::Value::text("package"), cbor::Value::text("storage-ui")},
     }));
@@ -639,11 +728,43 @@ void testCAbiDlopen(const char* lib_path) {
     const logos_result_t r_inst = fn_dispatch(ctx, "request_install", inst_req.data(), inst_req.size(), &resp_ptr, &resp_len);
     CHECK(r_inst.code == LOGOS_OK && resp_ptr != nullptr);
     if (resp_ptr) {
-        CHECK(failureCodeIn(resp_ptr, resp_len) == "not-connected");
+        const auto code = failureCodeIn(resp_ptr, resp_len);
+        if (code != "not-ready") std::cerr << "request_install: " << code << "\n";
+        CHECK(code == "not-ready");
         fn_free(ctx, resp_ptr);
     }
-
     fn_destroy(ctx);
+
+    // Only the intents instance configured: the Package Manager's route names no provider; nothing names
+    // `package_manager` or any other instance.
+    {
+        std::lock_guard lock(g_rc_mu);
+        g_establish_requests.clear();
+    }
+    ::pm_ui_config::Config bare;
+    bare.intents = "cfg_intents";
+    const auto bare_bytes = configInput(*logos::sdk::encode(bare));
+    init_in.configuration_cbor = bare_bytes.data();
+    init_in.configuration_cbor_len = bare_bytes.size();
+    void* ctx2 = nullptr;
+    const logos_result_t r_init2 = fn_init(&init_in, &ctx2);
+    CHECK(r_init2.code == LOGOS_OK && ctx2 != nullptr);
+    if (ctx2) {
+        resp_ptr = nullptr;
+        resp_len = 0;
+        const logos_result_t r2 = fn_dispatch(ctx2, "refresh", empty_map.data(), empty_map.size(), &resp_ptr, &resp_len);
+        CHECK(r2.code == LOGOS_OK && resp_ptr != nullptr);
+        if (resp_ptr) fn_free(ctx2, resp_ptr);
+        std::lock_guard lock(g_rc_mu);
+        CHECK(!g_establish_requests.empty());
+        bool any_provider = false;
+        for (const auto& bytes : g_establish_requests) {
+            auto dec = cbor::decode(bytes);
+            if (!dec || dec->find("provider") != nullptr) any_provider = true;
+        }
+        CHECK(!any_provider);
+    }
+    if (ctx2) fn_destroy(ctx2);
     dlclose(handle);
 }
 
@@ -653,6 +774,7 @@ int main(int argc, char** argv) {
     testReads();
     testCatalogLocator();
     testRequests();
+    testConfiguration();
     if (argc >= 2) {
         testCAbiDlopen(argv[1]);
     }

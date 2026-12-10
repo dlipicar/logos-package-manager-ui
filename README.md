@@ -58,12 +58,16 @@ keeps a `watch_installed_packages` call pending for.
 - With no intents_module route nothing is asked, and the view says installing is not available:
   consent never fails open.
 
-The backend reads the Package Manager at `package_manager` (G988) and the UI catalog metadata with
-`stat_object` / `read_object` at the catalog binding's provider, at the locator its configuration
-names and no other. A read that is not ready is "catalog not available yet"; any other failure (an
-unlisted host, say) is shown as the provider gave it and not retried. Each route asks only for the
-methods and events it uses. The configuration (the intents_module instance and the catalog) is not
-declared by the package yet, so as shipped the backend asks nothing and reads no catalog metadata.
+Where each route goes comes from the backend's configuration (G1048, `contracts/pm_ui_config.cddl`), protected
+input a deployment writes, and from nothing else: the intents_module instance its requests go to (required),
+the catalog binding's provider and locator (without them no catalog metadata is read), and the Package
+Manager instance (without one the route names no provider, and the Runtime picks). A read that is not ready
+is "catalog not available yet"; any other failure (an unlisted host, say) is shown as the provider gave it
+and not retried. Each route asks only for the methods and events it uses.
+
+`intent_resolved_event` is not used: it is a broadcast no rule lets a backend receive. The backend asks
+`get_intent_result` about each request it raised and that is not settled, 1 s after it, 2 s later, then
+every 4 s, until intents_module answers about it.
 
 The rest of this README still describes the Qt plugin before v2.
 

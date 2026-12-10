@@ -1,0 +1,17 @@
+; The configuration of package_manager_ui_backend (G1048): protected input a deployment writes, never the
+; view's or the catalog's. It names where each of the backend's routes goes, and nothing else.
+; - intents: the intents_module instance its requests go to.
+; - catalog: the UI catalog metadata, read with stat_object / read_object at one provider, at one locator.
+;   Absent: no catalog metadata is read.
+; - package_manager: the Package Manager instance its reads go to. Absent: the route names no provider,
+;   and the Runtime picks the one its contract and grants allow.
+pm_ui_config.config = {
+  intents: tstr .size (1..128),
+  ? catalog: pm_ui_config.catalog,
+  ? package_manager: tstr .size (1..128),
+}
+
+pm_ui_config.catalog = {
+  provider: tstr .size (1..128),
+  locator: bstr .size (1..4096),
+}

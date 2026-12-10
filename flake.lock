@@ -2,6 +2,7 @@
   "nodes": {
     "basecamp-installer-common": {
       "inputs": {
+        "intents-module": "intents-module",
         "logos-core-nim": "logos-core-nim",
         "logos-sdk-common": [
           "basecamp-installer-common",
@@ -21,19 +22,37 @@
         ]
       },
       "locked": {
-        "lastModified": 1796878284,
-        "narHash": "sha256-rSngBHD4Djx0kIKw5J2xpNkWdc+HQeVyJQhaMP9/rCs=",
+        "lastModified": 1796883843,
+        "narHash": "sha256-BB4QaUkcSmOmjPW4//0vUjfA9q1mvnG/ZsGMQIcgq+M=",
         "ref": "bc-apps/clients",
-        "rev": "31419f330cf831ac86a953bf93e6324c4c4b0dc5",
-        "revCount": 39,
+        "rev": "f89bae1ffd01512463ad27b1075a627b36beb1f8",
+        "revCount": 40,
         "type": "git",
         "url": "file:///Volumes/lcn-apfs/bc-apps/basecamp-installer-common"
       },
       "original": {
         "ref": "bc-apps/clients",
-        "rev": "31419f330cf831ac86a953bf93e6324c4c4b0dc5",
+        "rev": "f89bae1ffd01512463ad27b1075a627b36beb1f8",
         "type": "git",
         "url": "file:///Volumes/lcn-apfs/bc-apps/basecamp-installer-common"
+      }
+    },
+    "intents-module": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796872527,
+        "narHash": "sha256-zw6zqvAql1XMFUFfc9JbdoeNTHkAM7gG+KigMrreo1Y=",
+        "ref": "bc-fixes/presenter-settings",
+        "rev": "ea836d0171d58e58b6b9075b13db9359b477c5f5",
+        "revCount": 51,
+        "type": "git",
+        "url": "file:///Volumes/lcn-apfs/bc-fixes/intents-module"
+      },
+      "original": {
+        "ref": "bc-fixes/presenter-settings",
+        "rev": "ea836d0171d58e58b6b9075b13db9359b477c5f5",
+        "type": "git",
+        "url": "file:///Volumes/lcn-apfs/bc-fixes/intents-module"
       }
     },
     "logos-core-nim": {
@@ -521,18 +540,19 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1796677234,
-        "narHash": "sha256-342GP+9JT/rWKZ79v8AgzCazN3Wg8+Y2ZOT/p8ku/Ss=",
-        "owner": "logos-co",
-        "repo": "logos-module-builder",
-        "rev": "7b6f4234c9ffdacd2f2d5cbce1eb8b152b9f499a",
-        "type": "github"
+        "lastModified": 1796884690,
+        "narHash": "sha256-4w063jImL7VyVq5a3fAKDdNVzAcyFAxwpN2wlErtABU=",
+        "ref": "bc-apps/clients",
+        "rev": "eb8bcc3b8638e34f3c0fadf30417b7163552a1df",
+        "revCount": 327,
+        "type": "git",
+        "url": "file:///Volumes/lcn-apfs/bc-apps/logos-module-builder"
       },
       "original": {
-        "owner": "logos-co",
-        "ref": "logos-core-nim",
-        "repo": "logos-module-builder",
-        "type": "github"
+        "ref": "bc-apps/clients",
+        "rev": "eb8bcc3b8638e34f3c0fadf30417b7163552a1df",
+        "type": "git",
+        "url": "file:///Volumes/lcn-apfs/bc-apps/logos-module-builder"
       }
     },
     "logos-module_2": {

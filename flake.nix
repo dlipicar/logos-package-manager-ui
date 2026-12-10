@@ -21,16 +21,19 @@
       url = "github:logos-co/logos-view-module-runtime/logos-core-nim";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
     };
+    # LOCAL PIN until it is pushed: bc-apps/clients, `mkLogosUiLgxPackage`'s `configurationFile` (the
+    # backend's configuration, G1048) and the per-app pairing facts.
     logos-module-builder = {
-      url = "github:logos-co/logos-module-builder/logos-core-nim";
+      url = "git+file:///Volumes/lcn-apfs/bc-apps/logos-module-builder?ref=bc-apps/clients&rev=eb8bcc3b8638e34f3c0fadf30417b7163552a1df";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
       inputs.logos-core-nim.follows = "logos-core-nim";
       inputs.logos-view-module-v2.follows = "logos-view-module";
       inputs.logos-view-module-runtime-v2.follows = "logos-view-module-runtime";
     };
-    # LOCAL PIN until it is pushed: the reading half and the typed route clients (bc-apps/clients 31419f3).
+    # LOCAL PIN until it is pushed: the reading half, the typed route clients, and requests asked about
+    # rather than waited for (bc-apps/clients f89bae1).
     basecamp-installer-common = {
-      url = "git+file:///Volumes/lcn-apfs/bc-apps/basecamp-installer-common?ref=bc-apps/clients&rev=31419f330cf831ac86a953bf93e6324c4c4b0dc5";
+      url = "git+file:///Volumes/lcn-apfs/bc-apps/basecamp-installer-common?ref=bc-apps/clients&rev=f89bae1ffd01512463ad27b1075a627b36beb1f8";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
       inputs.logos-view-module.follows = "logos-view-module";
     };
@@ -70,6 +73,10 @@
             src = srcBackend;
             moduleName = "package_manager_ui_backend";
             contractFile = ./contracts/package_manager_ui_backend.cddl;
+            # [G1048] Where the routes go: the intents_module instance, the catalog, the Package Manager.
+            configurationFile = ./contracts/pm_ui_config.cddl;
+            # lcn-conform's init: a value for this check only; a deployment writes its own.
+            conformConfiguration = { intents = "conform_intents"; };
             supportFiles = [
               "${logosViewModule}/share/logos-view-module/contracts/lcn_ui_model.cddl"
             ];
@@ -176,7 +183,7 @@ PY
           };
           checks = {
             lgx = uiLgx;
-            lcn-conform = uiLgx.backendModule.conformCheck;
+            lcn-conform = uiLgx.conformCheck;
             unit-and-contract-tests = unitAndContractTests;
             default = allChecks;
           };

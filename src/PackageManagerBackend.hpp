@@ -21,16 +21,29 @@
 
 namespace logos::pm_ui_backend {
 
-// What a deployment gives this backend: the providers its routes go to and the catalog locator.
-// [G988] The Package Manager reads go to `package_manager`; the UI catalog metadata is read with
-// `stat_object` / `read_object` at the catalog binding's provider, at the locator configured here only.
-// Requests go to the intents_module instance named here; with none named, no request is raised.
+// What a deployment gives this backend: the providers its routes go to and the catalog locator, from its
+// protected configuration (G1048, `settingsOf`). Requests go to the intents_module instance named here;
+// with none named, no request is raised. The UI catalog metadata is read with `stat_object` /
+// `read_object` at the catalog binding's provider, at the locator named here only. The Package Manager
+// reads go to the instance named here; with none, the route names no provider and the Runtime picks.
 struct BackendSettings {
-    std::string package_manager_provider = "package_manager";
+    std::optional<std::string> package_manager_provider;
     std::optional<std::string> intents_provider;
     std::optional<std::string> catalog_provider;
     std::vector<std::uint8_t> catalog_locator;
 };
+
+// The settings a configuration gives, and nothing else.
+BackendSettings settingsOf(const ::pm_ui_config::Config& config);
+
+// Where the routes go: the Package Manager's route always (its provider only when named), the catalog's
+// only with a provider and a locator, the intents route only with an instance.
+struct RouteOptions {
+    ::logos::installer::RouteClientOptions package_manager;
+    std::optional<::logos::installer::RouteClientOptions> storage_fetch;
+    std::optional<::logos::installer::RouteClientOptions> intents;
+};
+RouteOptions routeOptionsOf(const BackendSettings& settings);
 
 class PackageManagerUiBackend final : public ::logos::module::PackageManagerUiBackendBase {
 public:
@@ -58,8 +71,7 @@ public:
     void onInstalledPackagesChanged();
     // intents_module's `intent_resolved_event` for one of this backend's handles, and the re-arm after
     // its route came back (when an event may have been missed).
-    void onRequestSettled(const std::string& handle);
-    void onRequestsRearmed();
+    void onRequestDue(const std::string& handle);
 
     // Seed catalog & installed records directly (for tests or snapshot bootstrap)
     void loadSnapshot(const std::vector<::logos::installer::CatalogEntryRecord>& catalog,
