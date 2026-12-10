@@ -2,15 +2,18 @@
   description = "logos-package-manager-ui v2 — Sandboxed Qt-free C++20 package_manager_ui_backend + pure QML views packaged as signed LGX v1";
 
   inputs = {
-    # logos-sdk-cpp master 90b53b9: generated clients carry their contract root and schema response
-    # (`route_request()`), 128-bit request keys (G339), and each method's and event's declaration root
-    # for a route's `access` (step12/access-roots af8508c, merged). logos-sdk-common follows it (v0.1.11).
-    logos-sdk-cpp.url = "github:logos-co/logos-sdk-cpp/90b53b91c5430db37a7c944275999b2fb774530c";
+    # logos-sdk-cpp master 7b55e84: generated clients carry their contract root and schema response
+    # (`route_request()`), 128-bit request keys (G339), each method's and event's declaration root for a
+    # route's `access` (step12/access-roots af8508c, merged), and the route lease (`RouteLease`, on
+    # logos-sdk-common 3686c61: docs/ROUTE-LEASE.md). logos-sdk-common follows it.
+    logos-sdk-cpp.url = "github:logos-co/logos-sdk-cpp/7b55e8460867f928dcba8763bdfc63502c25f1cc";
     logos-sdk-common.follows = "logos-sdk-cpp/logos-sdk-common";
     nixpkgs.follows = "logos-sdk-cpp/nixpkgs";
+    # Core builds on the logos-sdk-common its nimble.lock holds (v0.1.11, e701e58); the SDK and the
+    # clients on the one logos-sdk-cpp pins.
     logos-core-nim = {
       url = "github:logos-co/logos-core-nim/d8f754ccd553f42e6cd0d87668da932daf3e7cbb";
-      inputs.logos-sdk-common.follows = "logos-sdk-common";
+      inputs.logos-sdk-common.url = "github:logos-co/logos-sdk-common/e701e580de3b497ed4d1d22a11bc7292c000124c";
     };
     logos-view-module = {
       url = "github:logos-co/logos-view-module/logos-core-nim";
@@ -31,9 +34,10 @@
       inputs.logos-view-module-runtime-v2.follows = "logos-view-module-runtime";
     };
     # LOCAL PIN until it is pushed: the reading half, the typed route clients, and requests asked about
-    # rather than waited for, one question per request at a time (bc-apps/clients d49b0fe).
+    # rather than waited for, one question per request at a time; each route held by the SDK's lease
+    # (bc-apps/clients 1802533).
     basecamp-installer-common = {
-      url = "git+file:///Volumes/lcn-apfs/bc-apps/basecamp-installer-common?ref=bc-apps/clients&rev=d49b0fee139cad0b26179cced9bfe272c207f29b";
+      url = "git+file:///Volumes/lcn-apfs/bc-apps/basecamp-installer-common?ref=bc-apps/clients&rev=1802533a86dfe820dc9efb56399b2441507e3aed";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
       inputs.logos-view-module.follows = "logos-view-module";
     };
