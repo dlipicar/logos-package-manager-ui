@@ -22,17 +22,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1796886749,
-        "narHash": "sha256-oySdfI7Dvs2CZcPKgjwyrm9I14NLgudNemQJ+D/Djpk=",
+        "lastModified": 1796888273,
+        "narHash": "sha256-V70C8nIEDNxD3QXKQx82RB/sRzCt4LahlXTD+iiYsjw=",
         "ref": "bc-apps/clients",
-        "rev": "08bc10530a68c0b4172c2dd0342b1a88a96b1cd9",
-        "revCount": 44,
+        "rev": "d49b0fee139cad0b26179cced9bfe272c207f29b",
+        "revCount": 46,
         "type": "git",
         "url": "file:///Volumes/lcn-apfs/bc-apps/basecamp-installer-common"
       },
       "original": {
         "ref": "bc-apps/clients",
-        "rev": "08bc10530a68c0b4172c2dd0342b1a88a96b1cd9",
+        "rev": "d49b0fee139cad0b26179cced9bfe272c207f29b",
         "type": "git",
         "url": "file:///Volumes/lcn-apfs/bc-apps/basecamp-installer-common"
       }
@@ -540,17 +540,17 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1796884690,
-        "narHash": "sha256-4w063jImL7VyVq5a3fAKDdNVzAcyFAxwpN2wlErtABU=",
+        "lastModified": 1796888273,
+        "narHash": "sha256-AMKd3YC7cf43vnw/xlliPwxJx16ucFtypgjxEGK1T/k=",
         "ref": "bc-apps/clients",
-        "rev": "eb8bcc3b8638e34f3c0fadf30417b7163552a1df",
-        "revCount": 327,
+        "rev": "87337ed5269e9c6706d7bd20984bc4790f4e0074",
+        "revCount": 328,
         "type": "git",
         "url": "file:///Volumes/lcn-apfs/bc-apps/logos-module-builder"
       },
       "original": {
         "ref": "bc-apps/clients",
-        "rev": "eb8bcc3b8638e34f3c0fadf30417b7163552a1df",
+        "rev": "87337ed5269e9c6706d7bd20984bc4790f4e0074",
         "type": "git",
         "url": "file:///Volumes/lcn-apfs/bc-apps/logos-module-builder"
       }
@@ -1483,19 +1483,18 @@
         ]
       },
       "locked": {
-        "lastModified": 1796877657,
-        "narHash": "sha256-Ha4CKh2qslpaZNA+Y/qpYCEY47q45B0OA1J8JtADCIQ=",
-        "ref": "step12/access-roots",
-        "rev": "af8508caa8660205b712a95864ed54c3b17b1dbd",
-        "revCount": 99,
-        "type": "git",
-        "url": "file:///Volumes/lcn-apfs/bc-apps/sdk-cpp-roots"
+        "lastModified": 1796885264,
+        "narHash": "sha256-Aey5yINJhglm/NpbS5BtyljYGhfkRQQe8i0wlmZC7Lo=",
+        "owner": "logos-co",
+        "repo": "logos-sdk-cpp",
+        "rev": "90b53b91c5430db37a7c944275999b2fb774530c",
+        "type": "github"
       },
       "original": {
-        "ref": "step12/access-roots",
-        "rev": "af8508caa8660205b712a95864ed54c3b17b1dbd",
-        "type": "git",
-        "url": "file:///Volumes/lcn-apfs/bc-apps/sdk-cpp-roots"
+        "owner": "logos-co",
+        "repo": "logos-sdk-cpp",
+        "rev": "90b53b91c5430db37a7c944275999b2fb774530c",
+        "type": "github"
       }
     },
     "logos-sdk-nim": {

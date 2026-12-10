@@ -2,11 +2,10 @@
   description = "logos-package-manager-ui v2 — Sandboxed Qt-free C++20 package_manager_ui_backend + pure QML views packaged as signed LGX v1";
 
   inputs = {
-    # LOCAL PIN until it merges into logos-sdk-cpp master: step12/access-roots af8508c, which is master
-    # 30b904e (generated clients carry their contract root and schema response, `route_request()`;
-    # 128-bit request keys, G339) plus each method's and event's declaration root for a route's
-    # `access`. Then the master revision on GitHub. logos-sdk-common follows it (v0.1.11).
-    logos-sdk-cpp.url = "git+file:///Volumes/lcn-apfs/bc-apps/sdk-cpp-roots?ref=step12/access-roots&rev=af8508caa8660205b712a95864ed54c3b17b1dbd";
+    # logos-sdk-cpp master 90b53b9: generated clients carry their contract root and schema response
+    # (`route_request()`), 128-bit request keys (G339), and each method's and event's declaration root
+    # for a route's `access` (step12/access-roots af8508c, merged). logos-sdk-common follows it (v0.1.11).
+    logos-sdk-cpp.url = "github:logos-co/logos-sdk-cpp/90b53b91c5430db37a7c944275999b2fb774530c";
     logos-sdk-common.follows = "logos-sdk-cpp/logos-sdk-common";
     nixpkgs.follows = "logos-sdk-cpp/nixpkgs";
     logos-core-nim = {
@@ -22,18 +21,19 @@
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
     };
     # LOCAL PIN until it is pushed: bc-apps/clients, `mkLogosUiLgxPackage`'s `configurationFile` (the
-    # backend's configuration, G1048) and the per-app pairing facts.
+    # backend's configuration, G1048), the per-app pairing facts, and a qmldir found as logosd finds it
+    # (bc-apps/clients 87337ed).
     logos-module-builder = {
-      url = "git+file:///Volumes/lcn-apfs/bc-apps/logos-module-builder?ref=bc-apps/clients&rev=eb8bcc3b8638e34f3c0fadf30417b7163552a1df";
+      url = "git+file:///Volumes/lcn-apfs/bc-apps/logos-module-builder?ref=bc-apps/clients&rev=87337ed5269e9c6706d7bd20984bc4790f4e0074";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
       inputs.logos-core-nim.follows = "logos-core-nim";
       inputs.logos-view-module-v2.follows = "logos-view-module";
       inputs.logos-view-module-runtime-v2.follows = "logos-view-module-runtime";
     };
     # LOCAL PIN until it is pushed: the reading half, the typed route clients, and requests asked about
-    # rather than waited for (bc-apps/clients 08bc105).
+    # rather than waited for, one question per request at a time (bc-apps/clients d49b0fe).
     basecamp-installer-common = {
-      url = "git+file:///Volumes/lcn-apfs/bc-apps/basecamp-installer-common?ref=bc-apps/clients&rev=08bc10530a68c0b4172c2dd0342b1a88a96b1cd9";
+      url = "git+file:///Volumes/lcn-apfs/bc-apps/basecamp-installer-common?ref=bc-apps/clients&rev=d49b0fee139cad0b26179cced9bfe272c207f29b";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
       inputs.logos-view-module.follows = "logos-view-module";
     };

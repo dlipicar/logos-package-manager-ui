@@ -193,10 +193,15 @@ void PackageManagerUiBackend::onInstalledPackagesChanged() {
     (void)refreshLocked();
 }
 
-// A request of this backend's is due to be asked about (the intents client's schedule).
+// A request of this backend's is due to be asked about (the intents client's schedule). [Fable, fix round,
+// point 1] The question is asked without the backend's lock: it may wait for the call's timeout, and the
+// view's calls do not wait behind it. The requester guards its own requests; the lock is taken only to note
+// an outcome.
 void PackageManagerUiBackend::onRequestDue(const std::string& handle) {
+    auto settled = requests_.settle(handle);
+    if (!settled) return;
     std::lock_guard lock(mu_);
-    if (auto settled = requests_.settle(handle)) noteSettledLocked(*settled);
+    noteSettledLocked(*settled);
 }
 
 // [G988; SPEC PKG l.1744-1745] The changed event arrives only through a pending watch's own call; the
