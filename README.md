@@ -42,49 +42,30 @@ the modules' events. `src/qml/Installer` is a copy of the library's
 JavaScript, the words both apps share: change them there, then run
 `scripts/sync-installer-common.sh`.
 
-### Basecamp confirms every change
+### Basecamp confirms and carries out every change
 
-PMU changes nothing on its own. Install, upgrade, downgrade, reinstall and
-uninstall each raise `basecamp.packages.confirm_install` / `confirm_upgrade` /
-`confirm_uninstall`, and Basecamp shows the one dialog: what the change brings
-or removes, who signed it, and which running apps it stops. One change runs
-at a time, in the order asked. An install, upgrade or uninstall asked for
-meanwhile is put to Basecamp at once and, approved, says Queued (an
-uninstall: Uninstall queued, then Uninstalling…) until its turn; Basecamp
-asks again first if what it was planned over changed. A file is asked about
-at its turn. A cancel is silent. Rows follow what
-lands on disk through package_manager's `corePluginFileInstalled` /
-`uiPluginFileInstalled` / `corePluginUninstalled` / `uiPluginUninstalled`
-events, read debounced. How each request ended reaches QML as
-`installationProgressUpdated`: `Completed`, or `ProgressFailed` with why
-(Basecamp refused, or the change failed).
+The backend (`package_manager_ui_backend`) changes nothing on its own and writes nothing to the
+package store. Install and uninstall each raise `confirm_install` / `confirm_uninstall` with
+intents_module and answer the request's handle at once; the row says "Waiting for approval" until
+the person answers in Basecamp. Then `request_settled_event` carries the outcome, which the backend
+pulls with `get_intent_result` and the receipt only it holds. Basecamp carries out an approved
+change; the list follows the Package Manager's `installed_packages_changed_event`, which the backend
+keeps a `watch_installed_packages` call pending for.
 
-### Installing what the host approved
+- A source is an `lgx` address only (`request_install_from_source`), never a file on this machine.
+- `request_upgrade` asks `confirm_upgrade`, never `update_package`; no view offers it yet: upgrades
+  come in a later release.
+- With no intents_module route nothing is asked, and the view says installing is not available:
+  consent never fails open.
 
-The library's `Installer` does exactly what Basecamp's answer approves:
+The backend reads the Package Manager at `package_manager` (G988) and the UI catalog metadata with
+`stat_object` / `read_object` at the catalog binding's provider, at the locator its configuration
+names and no other. A read that is not ready is "catalog not available yet"; any other failure (an
+unlisted host, say) is shown as the provider gave it and not retried. Each route asks only for the
+methods and events it uses. The configuration (the intents_module instance and the catalog) is not
+declared by the package yet, so as shipped the backend asks nothing and reads no catalog metadata.
 
-- `plan`: the releases the host showed the user and judged, each pinned to
-  its version, root hash, repository and signer. They are downloaded pinned,
-  leaving out what is installed already as approved, and nothing installs
-  unless all of them came, nothing else did, and each file is signed as
-  approved: the download picks among a release's catalogue entries by root
-  hash, which covers neither the manifest nor its signature.
-- `file`: a picked `.lgx` is copied into a directory only this user can
-  write, and that copy is what the host checks and what is installed. The
-  answer carries the copy's SHA-256, root hash and signer as the host read
-  them; they are checked again right before installing. A file approval
-  installs that file or nothing, never a catalogue release in its place.
-- `names`, for an uninstall: what may be removed, and all that is.
-
-An upgrade fetches and checks its replacement before it removes the
-installed copy; an embedded copy stays, and the replacement goes in the user
-directory, where package scans select it. An answer that names neither a plan
-nor a file installs nothing.
-
-> Note: the bulk multi-select "Run Actions" surface is currently hidden
-> (`selectionMode: None`) — per-row actions are the supported path. Its
-> backend slots are stubs: bulk work needs one host confirmation for the
-> whole batch first (see `src/package_manager_ui.rep`).
+The rest of this README still describes the Qt plugin before v2.
 
 ## How to Build
 

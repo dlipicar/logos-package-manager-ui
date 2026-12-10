@@ -595,31 +595,39 @@ void testCAbiDlopen(const char* lib_path) {
         at_pm.provider = logos::sdk::RouteProviderAddress{"package_manager", std::nullopt};
         const auto expected = logos::installer::packageManagerReadRoute(at_pm);
         std::lock_guard lock(g_rc_mu);
-        CHECK(!g_establish_requests.empty());
-        for (const auto& bytes : g_establish_requests) {
+        // Each request the shipped module sent (the watch thread adds some, so how many varies):
+        // the first one that is not as expected, or none.
+        auto problemIn = [&](const std::vector<std::uint8_t>& bytes) -> std::string {
             auto dec = cbor::decode(bytes);
-            CHECK(dec.has_value());
-            if (!dec) continue;
+            if (!dec) return "not CBOR";
             const auto* prov = dec->find("provider");
             const auto* name = prov ? prov->find("provider") : nullptr;
-            CHECK(name && name->text_view() == "package_manager");
+            if (!name || name->text_view() != "package_manager") return "provider is not package_manager";
             const auto* access = dec->find("access");
             const auto* methods = access ? access->find("methods") : nullptr;
             const auto* subs = access ? access->find("subscribe_events") : nullptr;
             const auto* pubs = access ? access->find("publish_events") : nullptr;
             // list_packages, list_installed_packages, inspect_package, watch_installed_packages: no write.
-            CHECK(methods && methods->items().size() == 4u);
-            CHECK(methods && expected.access.methods && methods->items().size() == expected.access.methods->size());
-            if (methods && expected.access.methods) {
-                for (std::size_t i = 0; i < methods->items().size() && i < expected.access.methods->size(); ++i) {
-                    const auto got = methods->items()[i].data();
-                    CHECK(std::equal(got.begin(), got.end(), (*expected.access.methods)[i].begin(),
-                                     (*expected.access.methods)[i].end()));
-                }
+            if (!methods || methods->items().size() != 4u) return "not the four read methods";
+            if (!expected.access.methods || methods->items().size() != expected.access.methods->size())
+                return "not the read route's methods";
+            for (std::size_t i = 0; i < methods->items().size(); ++i) {
+                const auto got = methods->items()[i].data();
+                const auto& want = (*expected.access.methods)[i];
+                if (!std::equal(got.begin(), got.end(), want.begin(), want.end())) return "a method root differs";
             }
-            CHECK(subs && subs->items().size() == 1u);
-            CHECK(pubs && pubs->items().empty());
+            if (!subs || subs->items().size() != 1u) return "not the one changed event";
+            if (!pubs || !pubs->items().empty()) return "publishes";
+            return "";
+        };
+        CHECK(!g_establish_requests.empty());
+        std::string problem;
+        for (const auto& bytes : g_establish_requests) {
+            problem = problemIn(bytes);
+            if (!problem.empty()) break;
         }
+        if (!problem.empty()) std::cerr << "establish_route: " << problem << "\n";
+        CHECK(problem.empty());
     }
 
     // No intents_module instance is configured: a request is refused, never answered as done.
