@@ -25,21 +25,15 @@
       url = "github:logos-co/logos-view-module-runtime/logos-core-nim";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
     };
-    # LOCAL PIN until it is pushed: bc-apps/clients, `mkLogosUiLgxPackage`'s `configurationFile` (the
-    # backend's configuration, G1048), the per-app pairing facts, and a qmldir found as logosd finds it
-    # (bc-apps/clients 87337ed).
     logos-module-builder = {
-      url = "git+file:///Volumes/lcn-apfs/bc-apps/logos-module-builder?ref=bc-apps/clients&rev=87337ed5269e9c6706d7bd20984bc4790f4e0074";
+      url = "github:logos-co/logos-module-builder/logos-core-nim";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
       inputs.logos-core-nim.follows = "logos-core-nim";
       inputs.logos-view-module-v2.follows = "logos-view-module";
       inputs.logos-view-module-runtime-v2.follows = "logos-view-module-runtime";
     };
-    # LOCAL PIN until it is pushed: the reading half, the typed route clients, and requests asked about
-    # rather than waited for, one question per request at a time; each route held by the SDK's lease
-    # (bc-apps/clients 1802533).
     basecamp-installer-common = {
-      url = "git+file:///Volumes/lcn-apfs/bc-apps/basecamp-installer-common?ref=bc-apps/clients&rev=1802533a86dfe820dc9efb56399b2441507e3aed";
+      url = "github:logos-co/basecamp-installer-common/logos-core-nim";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
       inputs.logos-view-module.follows = "logos-view-module";
     };
