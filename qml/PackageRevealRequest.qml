@@ -48,7 +48,7 @@ QtObject {
         d.requestId = ""
         d.name = ""
         deadline.stop()
-        if (root.store && root.store.backend) root.store.backend.answerReveal(id, ok, error)
+        if (root.store) root.store.answerReveal(id, ok, error)
     }
 
     property QtObject d: QtObject {

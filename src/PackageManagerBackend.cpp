@@ -1,6 +1,7 @@
 #include "PackageManagerBackend.hpp"
 
 #include <logos/installer/core/RowState.hpp>
+#include <logos/sdk/cbor.hpp>
 
 #include <algorithm>
 #include <optional>
@@ -29,6 +30,7 @@ std::string truncate(std::string_view sv, std::size_t max_len) {
 
 constexpr std::string_view kCatalogNotReady = "catalog not available yet";
 constexpr std::string_view kNoConsent = "no intents_module route: requests cannot be asked";
+constexpr std::string_view kManageRepositoriesIntent = "basecamp.repositories.manage";
 
 // Consent never fails open: with no intents client, nothing is requested.
 std::optional<std::string> notConnected(const IPackageManagerClient* pm, const IIntentsClient* intents) {
@@ -113,7 +115,8 @@ std::unique_ptr<PackageManagerUiBackend> PackageManagerUiBackend::create(const :
     owned->pm = std::make_unique<RoutePackageManagerClient>(svc, routes.package_manager);
     if (routes.storage_fetch) owned->storage_fetch = std::make_unique<RouteStorageFetchClient>(svc, *routes.storage_fetch);
     if (routes.intents) {
-        owned->intents = std::make_unique<RouteIntentsClient>(svc, *routes.intents, /*with_invoke=*/false);
+        // Package Manager also invokes `basecamp.repositories.manage` (`invoke_intent`, B2).
+        owned->intents = std::make_unique<RouteIntentsClient>(svc, *routes.intents, /*with_invoke=*/true);
     }
     return std::unique_ptr<PackageManagerUiBackend>(
         new PackageManagerUiBackend(svc, std::move(owned), settings.catalog_locator));
@@ -793,6 +796,25 @@ Result<::pm_ui::Answer_reveal_response> PackageManagerUiBackend::answer_reveal(
     ::logos::sdk::Invocation&, const ::pm_ui::Answer_reveal_request&) {
     ::pm_ui::Answer_reveal_response resp;
     resp.accepted = true;
+    return resp;
+}
+
+Result<::pm_ui::Manage_repositories_response> PackageManagerUiBackend::manage_repositories(
+    ::logos::sdk::Invocation&, const ::pm_ui::Manage_repositories_request&) {
+    using Resp = ::pm_ui::Manage_repositories_response;
+    using Fail = ::pm_ui::Manage_repositories_response_AR_Map_failure;
+    std::lock_guard lock(mu_);
+    if (!intents_) return makeFailureResp<Resp, Fail>(::pm_ui::Error_code::Not_connected, std::string(kNoConsent));
+    const auto params = ::logos::sdk::cbor::encode(::logos::sdk::cbor::Value::map({}));
+    auto asked = requests_.requestIntent(kManageRepositoriesIntent, params);
+    if (!asked) {
+        return makeFailureResp<Resp, Fail>(
+            errorCodeOf(asked.error()), messageOf(asked.error(), "manage repositories request failed"));
+    }
+    ::pm_ui::Manage_repositories_response_AR_Map_handle ok;
+    ok.handle = truncate(asked->handle, 128);
+    Resp resp;
+    resp.arm = std::move(ok);
     return resp;
 }
 

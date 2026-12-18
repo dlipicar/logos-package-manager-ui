@@ -127,6 +127,9 @@ public:
     ::logos::sdk::Result<::pm_ui::Answer_reveal_response> answer_reveal(
         ::logos::sdk::Invocation&, const ::pm_ui::Answer_reveal_request&) override;
 
+    ::logos::sdk::Result<::pm_ui::Manage_repositories_response> manage_repositories(
+        ::logos::sdk::Invocation&, const ::pm_ui::Manage_repositories_request&) override;
+
     const ::logos::view::CborListSource<::pm_ui::Package_row>& packagesSource() const noexcept {
         return packages_;
     }

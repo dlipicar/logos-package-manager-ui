@@ -39,6 +39,7 @@ Popup {
 
     signal confirmed()
 
+    popupType: Popup.Item
     modal: true
     focus: true
     anchors.centerIn: Overlay.overlay

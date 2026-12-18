@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import Logos.Theme
 import Logos.Controls
 import Logos.Layouts
+import Logos.View 1.0
 
 
 import "Availability.js" as Availability
@@ -27,7 +28,7 @@ Rectangle {
 
     // Shown, or hidden behind another section or app. Left, it starts afresh
     // next time: the details closed and the search empty.
-    readonly property bool shown: Window.visibility !== Window.Hidden
+    readonly property bool shown: Host.active && Window.visibility !== Window.Hidden
     onShownChanged: {
         if (shown) return
         detailsPanel.panelOpen = false

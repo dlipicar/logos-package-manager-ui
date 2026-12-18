@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 
 import Logos.Theme
@@ -163,6 +164,7 @@ LogosItemLayout {
             LogosMenu {
                 id: filterMenu
                 objectName: "pmui.filterMenu"
+                popupType: Popup.Item
 
                 ShowUnavailableItem {
                     objectName: "pmui.showUnavailableItem"
@@ -211,6 +213,7 @@ LogosItemLayout {
             // Folded, the same actions in a menu.
             menu: LogosMenu {
                 objectName: "pmui.moreMenu"
+                popupType: Popup.Item
 
                 ShowUnavailableItem {
                     objectName: "pmui.moreShowUnavailableItem"

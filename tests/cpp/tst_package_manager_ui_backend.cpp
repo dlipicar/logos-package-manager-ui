@@ -133,6 +133,7 @@ public:
     std::vector<InstallRequestFields> installs;
     std::vector<UpgradeRequestFields> upgrades;
     std::vector<UninstallRequestFields> uninstalls;
+    std::vector<std::string> invoked_intents;
     std::vector<std::string> cancelled;
     std::map<std::string, IntentOutcomeRecord> outcomes;
     std::map<std::string, logos::sdk::Failure> failures;  // no answer, or intents_module's failure answer
@@ -156,8 +157,9 @@ public:
         uninstalls.push_back(f);
         return next();
     }
-    logos::sdk::Result<IntentTicket> invokeIntent(std::string_view, std::span<const std::uint8_t>, std::string_view) override {
-        return logos::sdk::unexpected(logos::sdk::Failure(logos::sdk::ErrorCode::Module, "not asked by this backend"));
+    logos::sdk::Result<IntentTicket> invokeIntent(std::string_view intent, std::span<const std::uint8_t>, std::string_view) override {
+        invoked_intents.emplace_back(intent);
+        return next();
     }
     logos::sdk::Result<IntentOutcomeRecord> getIntentResult(std::string_view handle, std::string_view) override {
         if (while_asked) while_asked();
@@ -456,6 +458,14 @@ void testRequests() {
         CHECK(answered_while_out);
     }
 
+    // Manage Repositories routes through intents_module (`basecamp.repositories.manage`, B2).
+    {
+        auto mr = backend.manage_repositories(inv, {});
+        const auto* mr_ok = armOf<::pm_ui::Manage_repositories_response_AR_Map_handle>(mr);
+        CHECK(mr_ok != nullptr && !mr_ok->handle.empty());
+        CHECK(intents.invoked_intents.size() == 1 && intents.invoked_intents[0] == "basecamp.repositories.manage");
+    }
+
     // Control: no intents client, no request; consent never fails open.
     FakePm pm2;
     seedCatalog(pm2);
@@ -469,6 +479,7 @@ void testRequests() {
     CHECK(failureOf(alone.request_uninstall(inv, {.package = "storage-ui"})) == ::pm_ui::Error_code::Not_connected);
     CHECK(failureOf(alone.request_upgrade(inv, {.package = "storage-ui"})) == ::pm_ui::Error_code::Not_connected);
     CHECK(failureOf(alone.cancel_request(inv, {.handle = "h1"})) == ::pm_ui::Error_code::Not_connected);
+    CHECK(failureOf(alone.manage_repositories(inv, {})) == ::pm_ui::Error_code::Not_connected);
 }
 
 // [G1048] Where the routes go comes from the configuration, field by field, and from nothing else.
@@ -493,7 +504,7 @@ void testConfiguration() {
     // The route requests carry them.
     CHECK(packageManagerReadRoute(r.package_manager).provider->provider == "cfg_pm");
     CHECK(storageFetchReadRoute(*r.storage_fetch).provider->provider == "cfg_store");
-    CHECK(intentsRequestRoute(*r.intents, false).provider->provider == "cfg_intents");
+    CHECK(intentsRequestRoute(*r.intents, true).provider->provider == "cfg_intents");
 
     // Only the intents instance: the Package Manager's route names no provider (the Runtime picks), and
     // no catalog is read.

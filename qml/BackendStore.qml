@@ -1,18 +1,19 @@
 import QtQuick
 
+import Logos.View 1.0
+
 import "Types.js" as PackageManagerUi
 
-// LogosQmlBridge v2 adapter for `package_manager_ui_backend` (zero QtRemoteObjects).
+// Logos.View 1.0 adapter for `package_manager_ui_backend` (`qt-host.presentation.1`).
 QtObject {
     id: store
 
     objectName: "pmui.BackendStore"
 
     // ─── Properties: inputs (overridable for tests) ───
-    property string moduleName: "package_manager_ui_backend"
-    property var backend: logos.module(moduleName)
-    // prefetch=true: LogosCborListModel caches all roles before first paint
-    property var packagesModel: logos.model(moduleName, "packages", true)
+    property var backend: Backend
+    property var packagesModel: Backend.packages
+    readonly property bool ready: backend ? backend.ready === true : false
 
     // ─── Properties: reactive view state (bound from get_view_state + view_state_changed_event) ───
     // Requests this backend raised that the person has not answered yet. Installing is the shell's:
@@ -73,9 +74,9 @@ QtObject {
             if (!r || !r.name) return null
             return {
                 name:          r.name || "",
-                moduleName:    r.moduleName || r.module_name || r.name || "",
+                moduleName:    r.moduleName || r.name || "",
                 version:       r.version || "",
-                repositoryUrl: r.repositoryUrl || r.repository_url || ""
+                repositoryUrl: r.repositoryUrl || ""
             }
         }
 
@@ -122,9 +123,21 @@ QtObject {
             }
         }
 
+        function watch(call, onOk, onErr) {
+            if (!call || typeof call.then !== "function") return
+            call.then(
+                function(res) { if (onOk) onOk(res) },
+                function(err) { if (onErr) onErr(err) }
+            )
+        }
+
         function onCallError(pkgName, err) {
             if (!err) return
-            var msg = err.message || err.code || qsTr("Operation failed")
+            var detail = err.detail
+            var detailMsg = detail && typeof detail === "object"
+                ? (detail.message || detail.code || "")
+                : (typeof detail === "string" ? detail : "")
+            var msg = err.message || detailMsg || err.code || qsTr("Operation failed")
             d.lastMessage = pkgName && pkgName.length > 0
                 ? qsTr("%1: %2").arg(pkgName).arg(msg)
                 : msg
@@ -151,6 +164,15 @@ QtObject {
             target: store.backend
             ignoreUnknownSignals: true
 
+            function onReadyChanged() {
+                if (store.backend && store.backend.ready === true
+                        && store.backend.loaded !== true
+                        && !store.backend.loading
+                        && !store.backend.loadError) {
+                    store.refreshCatalog()
+                }
+            }
+
             function onPackageDetailsLoaded(ev) {
                 d.selectedPackageDetails = ev || ({})
             }
@@ -171,7 +193,7 @@ QtObject {
 
             function onErrorOccurred(ev) {
                 if (!ev) return
-                var text = ev.message || d.errorText(ev.error_type | 0)
+                var text = ev.message || d.errorText(ev.errorType | 0)
                 if (text.length > 0) d.lastMessage = text
             }
 
@@ -183,10 +205,19 @@ QtObject {
         }
     }
 
-    // ─── Methods: RPC actions via LogosQmlBridge v2 (`logos.watch`) ───
+    Component.onCompleted: {
+        if (store.backend && store.backend.ready === true
+                && store.backend.loaded !== true
+                && !store.backend.loading
+                && !store.backend.loadError) {
+            store.refreshCatalog()
+        }
+    }
+
+    // ─── Methods: RPC actions via `Logos.View 1.0` (`Backend.<method>(...).then(...)`) ───
     function refreshCatalog() {
         if (!backend) return
-        logos.watch(backend.refresh({}), function() {}, function(err) { d.onCallError("", err) })
+        d.watch(backend.refresh(), null, function(err) { d.onCallError("", err) })
     }
 
     // An install from an `lgx` address (never a file on this machine): asks the person, answers the
@@ -195,41 +226,38 @@ QtObject {
         if (!backend || !name || !storage || !object) return
         var req = { package: name, storage: storage, object: object }
         if (version) req.version = version
-        logos.watch(backend.requestInstallFromSource(req), function() {},
-                    function(err) { d.onCallError(name, err) })
+        d.watch(backend.requestInstallFromSource(req), null,
+                function(err) { d.onCallError(name, err) })
     }
 
     function runSelectedActions() {}
 
     function selectCategory(i) {
         if (!backend) return
-        logos.watch(backend.setCategory({ category_index: i }), function() {}, function() {})
+        d.watch(backend.setCategory({ categoryIndex: i }))
     }
 
     function selectType(i) {
         if (!backend) return
-        logos.watch(backend.setFilter({ type_index: i }), function() {}, function() {})
+        d.watch(backend.setFilter({ typeIndex: i }))
     }
 
     function toggleSelection(i, checked) {
         var r = d.row(i)
         if (!backend || !r) return
-        logos.watch(
-            backend.togglePackage({ name: r.name, repository_url: r.repositoryUrl, checked: !!checked }),
-            function() {}, function() {}
-        )
+        d.watch(backend.togglePackage({ name: r.name, repositoryUrl: r.repositoryUrl, checked: !!checked }))
     }
 
     function requestDetails(i) {
         var r = d.row(i)
         if (!backend || !r || !r.name) return
-        logos.watch(
-            backend.getPackageDetails({ name: r.name, repository_url: r.repositoryUrl }),
+        d.watch(
+            backend.getPackageDetails({ name: r.name, repositoryUrl: r.repositoryUrl }),
             function(res) {
                 if (res && res.row) {
                     var merged = Object.assign({}, res.row)
                     merged.dependencies = res.dependencies || []
-                    merged.availableVersions = res.available_versions || []
+                    merged.availableVersions = res.availableVersions || []
                     merged.permissions = res.permissions || []
                     merged.requirements = res.requirements || []
                     d.selectedPackageDetails = merged
@@ -241,15 +269,12 @@ QtObject {
 
     function clearFilters() {
         if (!backend) return
-        logos.watch(
-            backend.setFilter({
-                category_index: 0,
-                type_index: 0,
-                install_state_filter: 0,
-                show_unavailable: true
-            }),
-            function() {}, function() {}
-        )
+        d.watch(backend.setFilter({
+            categoryIndex: 0,
+            typeIndex: 0,
+            installStateFilter: 0,
+            showUnavailable: true
+        }))
     }
 
     function showDetailsForName(name) {
@@ -266,9 +291,9 @@ QtObject {
     function installPackage(i) {
         var r = d.row(i)
         if (!backend || !r) return
-        logos.watch(
-            backend.requestInstall({ package: r.name, version: r.version, repository_url: r.repositoryUrl }),
-            function() {},
+        d.watch(
+            backend.requestInstall({ package: r.name, version: r.version, repositoryUrl: r.repositoryUrl }),
+            null,
             function(err) { d.onCallError(r.name, err) }
         )
     }
@@ -276,9 +301,9 @@ QtObject {
     function uninstallPackage(i) {
         var r = d.row(i)
         if (!backend || !r) return
-        logos.watch(
+        d.watch(
             backend.requestUninstall({ package: r.name }),
-            function() {},
+            null,
             function(err) { d.onCallError(r.name, err) }
         )
     }
@@ -304,26 +329,29 @@ QtObject {
     function uninstallSelected()       { if (d.openRow) uninstallPackage(d.openRow.index) }
 
     // Filter / sort / pagination intents via setFilter
-    function setSearchText(text)          { if (backend) logos.watch(backend.setFilter({ search_text: text }), function() {}, function() {}) }
-    function setInstallStateFilter(state) { if (backend) logos.watch(backend.setFilter({ install_state_filter: state }), function() {}, function() {}) }
-    function setShowUnavailable(show)     { if (backend) logos.watch(backend.setFilter({ show_unavailable: !!show }), function() {}, function() {}) }
-    function setPageSize(n)               { if (backend) logos.watch(backend.setFilter({ page_size: n }), function() {}, function() {}) }
-    function setCurrentPage(p)            { if (backend) logos.watch(backend.setFilter({ current_page: p }), function() {}, function() {}) }
-    function setSortRole(role)            { if (backend) logos.watch(backend.setFilter({ sort_role: role }), function() {}, function() {}) }
-    function setSortOrder(order)          { if (backend) logos.watch(backend.setFilter({ sort_order: order }), function() {}, function() {}) }
+    function setSearchText(text)          { if (backend) d.watch(backend.setFilter({ searchText: text })) }
+    function setInstallStateFilter(state) { if (backend) d.watch(backend.setFilter({ installStateFilter: state })) }
+    function setShowUnavailable(show)     { if (backend) d.watch(backend.setFilter({ showUnavailable: !!show })) }
+    function setPageSize(n)               { if (backend) d.watch(backend.setFilter({ pageSize: n })) }
+    function setCurrentPage(p)            { if (backend) d.watch(backend.setFilter({ currentPage: p })) }
+    function setSortRole(role)            { if (backend) d.watch(backend.setFilter({ sortRole: role })) }
+    function setSortOrder(order)          { if (backend) d.watch(backend.setFilter({ sortOrder: order })) }
 
     function setRowVersion(i, vi) {
         var r = d.row(i)
         if (!backend || !r) return
-        logos.watch(
-            backend.setRowVersion({ name: r.name, repository_url: r.repositoryUrl, version_index: vi }),
-            function() {}, function() {}
-        )
+        d.watch(backend.setRowVersion({ name: r.name, repositoryUrl: r.repositoryUrl, versionIndex: vi }))
+    }
+
+    function answerReveal(dispatch, ok, error) {
+        if (!backend || !dispatch) return
+        var req = { dispatch: dispatch, ok: !!ok }
+        if (error) req.error = error
+        d.watch(backend.answerReveal(req))
     }
 
     function navigateToRepositories() {
-        if (typeof logos !== "undefined" && typeof logos.request === "function") {
-            logos.request("basecamp.repositories.manage", {}, function() {})
-        }
+        if (!backend) return
+        d.watch(backend.manageRepositories(), null, function(err) { d.onCallError("", err) })
     }
 }

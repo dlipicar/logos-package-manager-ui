@@ -360,6 +360,13 @@ pm_ui.answer_reveal_response = {
   accepted: bool,
 }
 
+; Opens Settings -> Repositories in Basecamp through intents_module (`basecamp.repositories.manage`).
+pm_ui.manage_repositories_request = {}
+
+pm_ui.manage_repositories_response =
+  { handle: tstr .size (1..128) } /
+  { failure: pm_ui.failure }
+
 ; --- Typed Map-Valued Events (BC-C3 Compliant, Zero _sensitive Fields) ---
 
 ; A request this backend raised has settled. `kind`: 0 install, 1 upgrade, 2 uninstall.

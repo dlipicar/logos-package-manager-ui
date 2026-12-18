@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 
 import Logos.Theme
 import Logos.Controls
@@ -550,6 +551,7 @@ LogosTable {
             // Opened by ⋯, a long press or a right-click on the card.
             property LogosMenu cardMenu: LogosMenu {
                 objectName: "pmui.cardMenu"
+                popupType: Popup.Item
 
                 LogosMenuItem {
                     objectName: "pmui.cardMenu.details"
