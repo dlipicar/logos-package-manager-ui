@@ -501,7 +501,7 @@ Result<::pm_ui::Resolve_package_response> PackageManagerUiBackend::resolve_packa
     ok.package = insp->package.empty() ? req.package : insp->package;
     ok.version = insp->version;
     ok.manifest_digest = insp->manifest_digest;
-    ok.ui_app = isUiAppPackage(insp->artifacts) || insp->app_meta.has_value();
+    ok.ui_app = isUiAppPackage(insp->artifacts, insp->modules) || insp->app_meta.has_value();
     ok.dependencies = renderDependencies(insp->dependencies);
     ok.offered_variants = insp->offered_variants;
     ::pm_ui::Resolve_package_response resp;
