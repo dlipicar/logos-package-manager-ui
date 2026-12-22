@@ -612,7 +612,8 @@ void testCAbiDlopen(const char* lib_path) {
             return {LOGOS_ERR_NOT_READY, nullptr, nullptr, 0};
         }
         static logos_result_t conn(const logos_runtime_control_binding_t*, const std::uint8_t*,
-                                   std::size_t, const std::uint8_t*, logos_runtime_control_binding_t*) {
+                                   std::size_t, const std::uint8_t*, logos_runtime_control_binding_t*,
+                                   std::uint64_t*) {
             return {LOGOS_ERR_NOT_READY, nullptr, nullptr, 0};
         }
         static void rel(logos_runtime_control_binding_t*) {}
@@ -629,8 +630,8 @@ void testCAbiDlopen(const char* lib_path) {
             static const char kRt[] = "test-rt";
             static const char kMod[] = "basecamp_bridge";
             out->kind = LOGOS_CALLER_MODULE;
-            out->runtime_instance_id = {reinterpret_cast<const std::uint8_t*>(kRt), sizeof(kRt) - 1u};
-            out->module_instance_id = {reinterpret_cast<const std::uint8_t*>(kMod), sizeof(kMod) - 1u};
+            out->value.module.runtime_instance_id = {reinterpret_cast<const std::uint8_t*>(kRt), sizeof(kRt) - 1u};
+            out->value.module.module_instance_id = {reinterpret_cast<const std::uint8_t*>(kMod), sizeof(kMod) - 1u};
             return {LOGOS_OK, nullptr, nullptr, 0};
         }
         static bool is_cancelled(const logos_invocation_context_t*) { return false; }
@@ -646,6 +647,8 @@ void testCAbiDlopen(const char* lib_path) {
     logos_runtime_control_vtable_t rc_vt{};
     rc_vt.abi_version = logos::sdk::kRuntimeControlVtableAbiVersion;
     rc_vt.struct_size = sizeof(rc_vt);
+    std::memcpy(rc_vt.schema_root, logos::sdk::gen::desc_package_manager_ui_backend::expected_rc_schema_root.data(),
+                sizeof(rc_vt.schema_root));
     rc_vt.call = &StubRc::call;
     rc_vt.release_response = &StubRc::rel_resp;
     rc_vt.subscribe = &StubRc::sub;
