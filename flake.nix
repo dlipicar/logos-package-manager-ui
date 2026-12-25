@@ -2,20 +2,16 @@
   description = "logos-package-manager-ui v2 — Sandboxed Qt-free C++20 package_manager_ui_backend + pure QML views packaged as signed LGX v1";
 
   inputs = {
-    # logos-sdk-cpp master 7b55e84: generated clients carry their contract root and schema response
+    # logos-sdk-cpp: generated clients carry their contract root and schema response
     # (`route_request()`), 128-bit request keys (G339), each method's and event's declaration root for a
     # route's `access` (step12/access-roots af8508c, merged), and the route lease (`RouteLease`, on
     # logos-sdk-common 3686c61: docs/ROUTE-LEASE.md). logos-sdk-common follows it.
-    logos-sdk-cpp.url = "github:logos-co/logos-sdk-cpp/7b55e8460867f928dcba8763bdfc63502c25f1cc";
+    logos-sdk-cpp.url = "github:logos-co/logos-sdk-cpp/226ea98ef0c185d613a346f07e22329008a4c0f3";
     logos-sdk-common.follows = "logos-sdk-cpp/logos-sdk-common";
     nixpkgs.follows = "logos-sdk-cpp/nixpkgs";
-    # No `inputs.logos-sdk-common.follows` on core: core's nimble-deps guard holds logos-sdk-common at its
-    # nimble.lock (v0.1.11, e701e580), so core keeps the one its own flake.lock holds (e701e580) while the
-    # SDK and the clients take 3686c61 through logos-sdk-cpp (e701e580..3686c61: README,
-    # docs/ROUTE-LEASE.md, lcn_conform.nim and testing/* only). The follow comes back once core's lock
-    # moves to a common at or after 3686c61 (after the core hold lifts).
     logos-core-nim = {
-      url = "github:logos-co/logos-core-nim/d8f754ccd553f42e6cd0d87668da932daf3e7cbb";
+      url = "github:logos-co/logos-core-nim/f1f4a70028a7437799f957b1b5720422062f7bb6";
+      inputs.logos-sdk-common.follows = "logos-sdk-common";
     };
     logos-view-module = {
       url = "github:logos-co/logos-view-module/logos-core-nim";
