@@ -484,7 +484,7 @@ void testRequests() {
 
 // [G1048] Where the routes go comes from the configuration, field by field, and from nothing else.
 void testConfiguration() {
-    std::cout << "[config] each route goes where the configuration names, and only there...\n";
+    std::cout << "[config] the routes follow the configuration, and no instance name is given as a provider...\n";
     ::pm_ui_config::Config full;
     full.intents = "cfg_intents";
     ::pm_ui_config::Catalog catalog;
@@ -493,32 +493,31 @@ void testConfiguration() {
     full.catalog = catalog;
     full.package_manager = "cfg_pm";
     const auto s = settingsOf(full);
-    CHECK(s.intents_provider == std::optional<std::string>("cfg_intents"));
+    CHECK(s.intents == std::optional<std::string>("cfg_intents"));
     CHECK(s.catalog_provider == std::optional<std::string>("cfg_store"));
     CHECK((s.catalog_locator == std::vector<std::uint8_t>{0x01, 0x02, 0x03}));
-    CHECK(s.package_manager_provider == std::optional<std::string>("cfg_pm"));
     const auto r = routeOptionsOf(s);
-    CHECK(r.package_manager.provider && r.package_manager.provider->provider == "cfg_pm");
+    // An instance's name is no provider's id: a route that names one finds nobody (NOT_READY).
+    CHECK(!r.package_manager.provider.has_value());
     CHECK(r.storage_fetch && r.storage_fetch->provider && r.storage_fetch->provider->provider == "cfg_store");
-    CHECK(r.intents && r.intents->provider && r.intents->provider->provider == "cfg_intents");
+    CHECK(r.intents && !r.intents->provider.has_value());
     // The route requests carry them.
-    CHECK(packageManagerReadRoute(r.package_manager).provider->provider == "cfg_pm");
+    CHECK(!packageManagerReadRoute(r.package_manager).provider.has_value());
     CHECK(storageFetchReadRoute(*r.storage_fetch).provider->provider == "cfg_store");
-    CHECK(intentsRequestRoute(*r.intents, true).provider->provider == "cfg_intents");
+    CHECK(!intentsRequestRoute(*r.intents, true).provider.has_value());
 
     // Only the intents instance: the Package Manager's route names no provider (the Runtime picks), and
     // no catalog is read.
     ::pm_ui_config::Config bare;
     bare.intents = "cfg_intents";
     const auto b = settingsOf(bare);
-    CHECK(b.intents_provider == std::optional<std::string>("cfg_intents"));
-    CHECK(!b.package_manager_provider.has_value());
+    CHECK(b.intents == std::optional<std::string>("cfg_intents"));
     CHECK(!b.catalog_provider.has_value() && b.catalog_locator.empty());
     const auto rb = routeOptionsOf(b);
     CHECK(!rb.package_manager.provider.has_value());
     CHECK(!packageManagerReadRoute(rb.package_manager).provider.has_value());
     CHECK(!rb.storage_fetch.has_value());
-    CHECK(rb.intents && rb.intents->provider->provider == "cfg_intents");
+    CHECK(rb.intents && !rb.intents->provider.has_value());
 
     // No settings at all (tests' backends): no intents route, so no request.
     CHECK(!routeOptionsOf(BackendSettings{}).intents.has_value());
@@ -754,18 +753,14 @@ void testCAbiDlopen(const char* lib_path) {
         fn_free(ctx, resp_ptr);
     }
     {
-        logos::installer::RouteClientOptions at_pm;
-        at_pm.provider = logos::sdk::RouteProviderAddress{"cfg_pm", std::nullopt};
-        const auto expected = logos::installer::packageManagerReadRoute(at_pm);
+        const auto expected = logos::installer::packageManagerReadRoute({});
         std::lock_guard lock(g_rc_mu);
         // Each request the shipped module sent (the watch thread adds some, so how many varies):
         // the first one that is not as expected, or none.
         auto problemIn = [&](const std::vector<std::uint8_t>& bytes) -> std::string {
             auto dec = cbor::decode(bytes);
             if (!dec) return "not CBOR";
-            const auto* prov = dec->find("provider");
-            const auto* name = prov ? prov->find("provider") : nullptr;
-            if (!name || name->text_view() != "cfg_pm") return "provider is not the configured cfg_pm";
+            if (dec->find("provider")) return "names a provider";
             const auto* access = dec->find("access");
             const auto* methods = access ? access->find("methods") : nullptr;
             const auto* subs = access ? access->find("subscribe_events") : nullptr;

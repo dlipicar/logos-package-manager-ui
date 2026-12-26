@@ -3,8 +3,10 @@
 ; - intents: the intents_module instance its requests go to.
 ; - catalog: the UI catalog metadata, read with stat_object / read_object at one provider, at one locator.
 ;   Absent: no catalog metadata is read.
-; - package_manager: the Package Manager instance its reads go to. Absent: the route names no provider,
-;   and the Runtime picks the one its contract and grants allow.
+; - package_manager: the Package Manager instance its reads go to. It decides nothing: see below.
+; The routes to intents_module and to the Package Manager are opened by contract and name no provider: a
+; route takes a provider's id, which the Runtime gives, and no instance name. Which instance answers is what
+; the deployment's rules allow this backend, so those rules must name it.
 pm_ui_config.config = {
   intents: tstr .size (1..128),
   ? catalog: pm_ui_config.catalog,

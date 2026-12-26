@@ -21,14 +21,12 @@
 
 namespace logos::pm_ui_backend {
 
-// What a deployment gives this backend: the providers its routes go to and the catalog locator, from its
-// protected configuration (G1048, `settingsOf`). Requests go to the intents_module instance named here;
-// with none named, no request is raised. The UI catalog metadata is read with `stat_object` /
-// `read_object` at the catalog binding's provider, at the locator named here only. The Package Manager
-// reads go to the instance named here; with none, the route names no provider and the Runtime picks.
+// What a deployment gives this backend, from its protected configuration (G1048, `settingsOf`): the
+// intents_module instance for its requests, with none raised when there is none; and
+// the catalog's provider and locator, where the UI catalog metadata is read with `stat_object` /
+// `read_object`, and only there.
 struct BackendSettings {
-    std::optional<std::string> package_manager_provider;
-    std::optional<std::string> intents_provider;
+    std::optional<std::string> intents;
     std::optional<std::string> catalog_provider;
     std::vector<std::uint8_t> catalog_locator;
 };
@@ -36,8 +34,10 @@ struct BackendSettings {
 // The settings a configuration gives, and nothing else.
 BackendSettings settingsOf(const ::pm_ui_config::Config& config);
 
-// Where the routes go: the Package Manager's route always (its provider only when named), the catalog's
-// only with a provider and a locator, the intents route only with an instance.
+// Where the routes go: the Package Manager's route always, the catalog's only with a provider and a
+// locator, the intents route only with an instance. The Package Manager's and the intents route name no
+// provider: the Runtime takes the one that the deployment's rules let this backend use, so those rules name
+// the instance.
 struct RouteOptions {
     ::logos::installer::RouteClientOptions package_manager;
     std::optional<::logos::installer::RouteClientOptions> storage_fetch;

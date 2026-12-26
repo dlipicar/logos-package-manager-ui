@@ -60,8 +60,9 @@ keeps a `watch_installed_packages` call pending for.
 
 Where each route goes comes from the backend's configuration (G1048, `contracts/pm_ui_config.cddl`), protected
 input a deployment writes, and from nothing else: the intents_module instance its requests go to (required),
-the catalog binding's provider and locator (without them no catalog metadata is read), and the Package
-Manager instance (without one the route names no provider, and the Runtime picks). A read that is not ready
+and the catalog binding's provider and locator (without them no catalog metadata is read). The routes to
+intents_module and to the Package Manager name no provider: the Runtime takes the one that the deployment's
+rules allow, so those rules name the instance. A read that is not ready
 is "catalog not available yet"; any other failure (an unlisted host, say) is shown as the provider gave it
 and not retried. Each route asks only for the methods and events it uses.
 

@@ -74,12 +74,11 @@ std::string catalogErrorText(const CatalogClient::CatalogRead& read) {
 
 BackendSettings settingsOf(const ::pm_ui_config::Config& config) {
     BackendSettings settings;
-    settings.intents_provider = config.intents;
+    settings.intents = config.intents;
     if (config.catalog) {
         settings.catalog_provider = config.catalog->provider;
         settings.catalog_locator = config.catalog->locator;
     }
-    settings.package_manager_provider = config.package_manager;
     return settings;
 }
 
@@ -91,20 +90,13 @@ struct PackageManagerUiBackend::OwnedClients {
 
 RouteOptions routeOptionsOf(const BackendSettings& settings) {
     RouteOptions routes;
-    if (settings.package_manager_provider) {
-        routes.package_manager.provider =
-            ::logos::sdk::RouteProviderAddress{*settings.package_manager_provider, std::nullopt};
-    }
     if (settings.catalog_provider && !settings.catalog_locator.empty()) {
         RouteClientOptions at_store;
         at_store.provider = ::logos::sdk::RouteProviderAddress{*settings.catalog_provider, std::nullopt};
         routes.storage_fetch = at_store;
     }
-    if (settings.intents_provider) {
-        RouteClientOptions at_intents;
-        at_intents.provider = ::logos::sdk::RouteProviderAddress{*settings.intents_provider, std::nullopt};
-        routes.intents = at_intents;
-    }
+    // By contract: a route's provider is named by the id that the Runtime gave it, never by its instance.
+    if (settings.intents) routes.intents = RouteClientOptions{};
     return routes;
 }
 
