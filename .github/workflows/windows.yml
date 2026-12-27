@@ -1,8 +1,9 @@
 name: Windows build
 
 # A workflow of its own: the first build of the MinGW compiler takes more than 80 minutes on GitHub's runners, and no cache
-# has it. It builds the app's Windows package, which `lcn-pkg` verifies, and the
-# backend's tests. Running them takes a Windows machine (tests/windows/run-tests.ps1).
+# has it. The first job builds the app's Windows package, which `lcn-pkg` verifies, and the backend's tests. The second one runs
+# the tests on Windows, where there is no compiler and no Nix: all that they need is in the directory
+# (tests/windows/run-tests.ps1).
 on:
   push:
     branches: [master, logos-core-nim]
@@ -29,4 +30,25 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
       - name: Build the app and its tests for Windows
-        run: nix build --no-update-lock-file --print-build-logs .#app-lgx-verify-windows .#tests-windows
+        run: |
+          nix build --no-update-lock-file --print-build-logs .#app-lgx-verify-windows
+          nix build --no-update-lock-file --print-build-logs --out-link tests-windows .#tests-windows
+          mkdir suite && cp -rL tests-windows/. suite/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-tests
+          path: suite
+          if-no-files-found: error
+
+  windows-run:
+    needs: windows-build
+    timeout-minutes: 30
+    runs-on: windows-2025
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-tests
+          path: suite
+      - name: Run the tests
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File suite\run-tests.ps1
