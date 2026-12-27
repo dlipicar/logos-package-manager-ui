@@ -154,6 +154,7 @@ private:
     ::logos::sdk::Result<void> refreshLocked();
     void startWatchLocked();
     void noteRequestLocked(const ::logos::installer::PendingRequest& req);
+    void noteRefusedLocked(std::string_view name, std::string_view version, const ::logos::sdk::Failure& why);
     void noteSettledLocked(const ::logos::installer::SettledRequest& settled);
     void rebuildAndPublish();
     void publishViewStateDelta();

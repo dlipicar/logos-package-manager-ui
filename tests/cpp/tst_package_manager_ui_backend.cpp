@@ -61,6 +61,7 @@ public:
     std::optional<logos::sdk::Failure> fail_reads;
     int list_calls = 0;
     int inspections = 0;
+    std::string nothing_here;  // the package that has no variant for this system
     int watch_starts = 0;
     std::function<void()> on_changed;
 
@@ -76,6 +77,8 @@ public:
     logos::sdk::Result<InspectResultRecord> inspectPackage(
         std::string_view package, std::string_view version, const std::optional<PackageSourceSpec>&) override {
         ++inspections;
+        if (nothing_here == package)
+            return logos::sdk::unexpected(logos::sdk::Failure(logos::sdk::ErrorCode::Module, "incompatible-platform"));
         InspectResultRecord rec;
         rec.package = std::string(package);
         rec.version = version.empty() ? "1.0.0" : std::string(version);
@@ -372,6 +375,19 @@ void testRequests() {
     CHECK(row && row->request_state == 3 && row->request_message == "denied");
     vs = backend.get_view_state(inv, {});
     CHECK(vs && vs->waiting_requests == 0);
+
+    // A version that has nothing for this system: refused before anybody is asked, and its row says so, until the person
+    // asks to read the list again.
+    CHECK(row && row->row_action == 0 && row->not_available_reason == 0);
+    pm.nothing_here = "storage-ui";
+    CHECK(failureOf(backend.request_install(inv, {.package = "storage-ui"})).has_value());
+    row = rowNamed(backend, inv, "storage-ui");
+    CHECK(row && row->row_action == 5 && row->not_available_reason == 3);
+    pm.nothing_here.clear();
+    CHECK(backend.refresh(inv, {}).has_value());
+    row = rowNamed(backend, inv, "storage-ui");
+    CHECK(row && row->row_action == 0 && row->not_available_reason == 0);
+    CHECK(intents.installs.size() == 1);
 
     // From an address: passed as given. A file on this machine is refused before anything is asked.
     auto src = backend.request_install_from_source(inv, {

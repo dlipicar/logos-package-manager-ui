@@ -234,6 +234,13 @@ void PackageManagerUiBackend::noteRequestLocked(const PendingRequest& req) {
     rebuildAndPublish();
 }
 
+// A request looks into the version before the person is asked: with nothing for this system, its row says so from then on.
+void PackageManagerUiBackend::noteRefusedLocked(std::string_view name, std::string_view version,
+                                                const ::logos::sdk::Failure& why) {
+    catalog_.noteInspection(name, version, why);
+    rebuildAndPublish();
+}
+
 void PackageManagerUiBackend::noteSettledLocked(const SettledRequest& settled) {
     const auto& o = settled.outcome;
     const auto& r = settled.request;
@@ -465,6 +472,7 @@ Result<::pm_ui::Refresh_response> PackageManagerUiBackend::refresh(
             ::pm_ui::Error_code::Not_connected, load_error_);
     }
     startWatchLocked();
+    catalog_.forgetInspections();
     if (auto res = refreshLocked(); !res) {
         return makeFailureResp<::pm_ui::Refresh_response, ::pm_ui::Refresh_response_AR_Map_failure>(
             errorCodeOf(res.error()), load_error_);
@@ -560,6 +568,7 @@ Result<::pm_ui::Request_install_response> PackageManagerUiBackend::request_insta
         if (const auto* row = catalog_.findRow(req.package, req.repository_url.value_or(""))) version = row->version;
     }
     auto asked = requests_.requestInstall(req.package, version);
+    if (!asked) noteRefusedLocked(req.package, version, asked.error());
     if (!asked) return makeFailureResp<Resp, Fail>(errorCodeOf(asked.error()), messageOf(asked.error(), "install request failed"));
     noteRequestLocked(*asked);
     ::pm_ui::Request_install_response_AR_Map_handle_package_version ok;
@@ -618,6 +627,7 @@ Result<::pm_ui::Request_upgrade_response> PackageManagerUiBackend::request_upgra
         return makeFailureResp<Resp, Fail>(::pm_ui::Error_code::Invalid_request, "no other version to upgrade to");
     }
     auto asked = requests_.requestUpgrade(req.package, from_version, to_version);
+    if (!asked) noteRefusedLocked(req.package, to_version, asked.error());
     if (!asked) return makeFailureResp<Resp, Fail>(errorCodeOf(asked.error()), messageOf(asked.error(), "upgrade request failed"));
     noteRequestLocked(*asked);
     ::pm_ui::Request_upgrade_response_AR_Map_from_version_handle_package_to_version ok;
