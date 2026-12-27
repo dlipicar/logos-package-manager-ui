@@ -196,8 +196,9 @@
           # [G1280, B2-C1, B2-C4, B2-C5] Verify Qt6-free multi-module `qt-host.presentation.1` `.lgx`
           # (`package_manager_ui_backend` + `package_manager_ui_view`), stub digest, `logos-qml-check`,
           # mandatory `<view>/backend.{lcnbd,schema.cbor}`, and live-recomputed `backendRequires`.
-          appLgxVerifyCheck = verifyAppLgx appLgx;
-          verifyAppLgx = appLgx: let conformed = appLgx.conformCheck != null; in pkgs.runCommand "logos-package-manager-ui-app-lgx-verify-check" {
+          appLgxVerifyCheck = verifyAppLgx { inherit appLgx; };
+          # Only a package for this system has a report: lcn-conform runs what it checks.
+          verifyAppLgx = { appLgx, conformed ? true }: pkgs.runCommand "logos-package-manager-ui-app-lgx-verify-check" {
             nativeBuildInputs = [
               appLgx.lcnViewKit
               appLgx.lcnViewStub
@@ -395,7 +396,7 @@ PY
                   cmakeFlags = [ "-DBasecampInstallerCommon_DIR=${installerCore}/lib/cmake/BasecampInstallerCommon" ];
                 }
               );
-              app-lgx-verify = verifyAppLgx app-lgx;
+              app-lgx-verify = verifyAppLgx { appLgx = app-lgx; conformed = false; };
               tests = windowsPkgs.stdenv.mkDerivation {
                 name = "package-manager-ui-backend-tests-windows";
                 dontUnpack = true;

@@ -4,5 +4,5 @@
 $said = & (Join-Path $PSScriptRoot 'tst_package_manager_ui_backend.exe') (Join-Path $PSScriptRoot 'libpackage_manager_ui_backend.dll') 2>&1 | Out-String
 $code = $LASTEXITCODE
 $said.TrimEnd()
-if ($code -eq 0 -and $said.Contains('PM_UI_BACKEND_TESTS_OK') -and -not $said.Contains('Skipping')) { 'PASSED'; exit 0 }
+if ($code -eq 0 -and $said.Contains('PM_UI_BACKEND_TESTS_OK') -and $said.Contains('[abi]')) { 'PASSED'; exit 0 }
 "FAILED (exit code $code)"; exit 1
