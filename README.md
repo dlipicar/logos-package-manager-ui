@@ -224,6 +224,13 @@ node tests/ui-tests.mjs
 ```
 
 
+## Windows
+
+The app's package for x86_64 Windows is built on x86_64 Linux: `nix build .#app-lgx-windows`, and `.#app-lgx-verify-windows`
+verifies it. The backend's tests are in `nix build .#tests-windows`: copy the folder to a Windows machine and run
+`run-tests.ps1` there. A repository that gives a compiler of its own, as Basecamp does, takes
+`lib.x86_64-linux.windowsFor { windowsPkgs = …; }`.
+
 ## Requirements
 
 ### Build Tools

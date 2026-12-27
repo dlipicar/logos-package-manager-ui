@@ -109,7 +109,7 @@
           # explicit single-cardinality `backendRequires` for every contract the backend calls
           # (`logos_package_manager`, `lcn.storage_fetch`, `intents_module` — read-only PM access;
           # `basecamp_shell` owns confirmation dialogs & PM mutations).
-          appLgx = mkLogosAppLgxPackage {
+          appLgxArgs = {
             packageName = "logos-package-manager-ui";
             version = "2.0.0";
             src = srcBackend;
@@ -147,6 +147,7 @@
             devSign = true;
             runConform = true;
           };
+          appLgx = mkLogosAppLgxPackage appLgxArgs;
 
           # Unit + C ABI dlopen contract tests + zero-Qt verification
           unitAndContractTests = stdenv.mkDerivation {
@@ -195,7 +196,8 @@
           # [G1280, B2-C1, B2-C4, B2-C5] Verify Qt6-free multi-module `qt-host.presentation.1` `.lgx`
           # (`package_manager_ui_backend` + `package_manager_ui_view`), stub digest, `logos-qml-check`,
           # mandatory `<view>/backend.{lcnbd,schema.cbor}`, and live-recomputed `backendRequires`.
-          appLgxVerifyCheck = pkgs.runCommand "logos-package-manager-ui-app-lgx-verify-check" {
+          appLgxVerifyCheck = verifyAppLgx appLgx;
+          verifyAppLgx = appLgx: let conformed = appLgx.conformCheck != null; in pkgs.runCommand "logos-package-manager-ui-app-lgx-verify-check" {
             nativeBuildInputs = [
               appLgx.lcnViewKit
               appLgx.lcnViewStub
@@ -207,12 +209,14 @@
             mkdir -p $out
             test -s "${appLgx}/logos-package-manager-ui-2.0.0.lgx"
             test -s "${appLgx}/verify-report.txt"
+            ${lib.optionalString conformed ''
             test -s "${appLgx}/conform-report.txt"
+            grep -q '^\[PASS\] init' "${appLgx}/conform-report.txt"
+            ! grep -q '^\[FAIL\]' "${appLgx}/conform-report.txt"
+            ''}
             grep -q 'package: logos-package-manager-ui 2.0.0' "${appLgx}/verify-report.txt"
             grep -q 'module: package_manager_ui_backend' "${appLgx}/verify-report.txt"
             grep -q 'module: package_manager_ui_view' "${appLgx}/verify-report.txt"
-            grep -q '^\[PASS\] init' "${appLgx}/conform-report.txt"
-            ! grep -q '^\[FAIL\]' "${appLgx}/conform-report.txt"
 
             vdir="$(find "${appLgx}/staged/variants" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
             vid="$(basename "$vdir")"
@@ -220,6 +224,7 @@
               linux-x86_64) stubPlat="linux-x86_64"; stubExt="so" ;;
               linux-aarch64) stubPlat="linux-aarch64"; stubExt="so" ;;
               darwin-aarch64) stubPlat="darwin-arm64"; stubExt="dylib" ;;
+              windows-x86_64) stubPlat="windows-x86_64"; stubExt="dll" ;;
               *) echo "unexpected variant id: $vid" >&2; exit 1 ;;
             esac
 
@@ -333,7 +338,7 @@ PY
               echo "package_manager_ui_view stub ($stubPlat): $got"
               cat "${appLgx}/verify-report.txt"
               echo "---"
-              cat "${appLgx}/conform-report.txt"
+              ${lib.optionalString conformed ''cat "${appLgx}/conform-report.txt"''}
               echo "PASSED logos-package-manager-ui-app-lgx-verify-check"
             } | tee "$out/report.txt"
           '';
@@ -372,13 +377,69 @@ PY
               echo "PASSED logos-package-manager-ui v2"
             } | tee "$out/report.txt"
           '';
+          # The package for x86_64 Windows and the backend's tests, built on x86_64 Linux with the compiler of `windowsPkgs`:
+          # Basecamp, whose package has this one in it, gives its own set. The tests run on a Windows machine
+          # (tests/windows/run-tests.ps1).
+          windowsFor =
+            { windowsPkgs }:
+            let
+              installerCore = (basecamp-installer-common.lib.${system}.windowsFor { inherit windowsPkgs; }).core-static-icu;
+              icu = installerCore.icuStaticPic;
+            in
+            rec {
+              app-lgx = mkLogosAppLgxPackage (
+                appLgxArgs
+                // {
+                  inherit windowsPkgs;
+                  extraNativeBuildInputs = [ ];
+                  cmakeFlags = [ "-DBasecampInstallerCommon_DIR=${installerCore}/lib/cmake/BasecampInstallerCommon" ];
+                }
+              );
+              app-lgx-verify = verifyAppLgx app-lgx;
+              tests = windowsPkgs.stdenv.mkDerivation {
+                name = "package-manager-ui-backend-tests-windows";
+                dontUnpack = true;
+                buildPhase = ''
+                  set -eo pipefail
+                  $CXX -std=c++20 -O2 -fvisibility=hidden -Wall -Wextra -Wpedantic -Werror -Wno-missing-field-initializers -static \
+                    -I${./tests/windows} \
+                    -I${./src} \
+                    -I${app-lgx.generated} \
+                    -I${logosSdkCpp}/include \
+                    -I${logosViewModule}/include \
+                    -I${installerCore}/include \
+                    -isystem ${icu}/include \
+                    -o tst_package_manager_ui_backend.exe \
+                    ${./tests/cpp/tst_package_manager_ui_backend.cpp} \
+                    ${./src/PackageManagerBackend.cpp} \
+                    ${installerCore}/lib/libbasecamp_installer_core.a \
+                    ${icu}/lib/libicui18n.a \
+                    ${icu}/lib/libicuuc.a \
+                    ${icu}/lib/libicudata.a \
+                    -lbcrypt
+                '';
+                installPhase = ''
+                  mkdir -p $out
+                  cp tst_package_manager_ui_backend.exe ${app-lgx}/lib/libpackage_manager_ui_backend.dll $out/
+                  cp ${./tests/windows/run-tests.ps1} $out/run-tests.ps1
+                '';
+              };
+            };
+          onWindows = windowsFor { windowsPkgs = pkgs.pkgsCross.ucrt64; };
+          buildsForWindows = system == "x86_64-linux";
         in
         {
+          lib = lib.optionalAttrs buildsForWindows { inherit windowsFor; };
           packages = {
             app-lgx = appLgx;
             lgx = uiLgx;
             backend = uiLgx.backendModule;
             default = uiLgx;
+          }
+          // lib.optionalAttrs buildsForWindows {
+            app-lgx-windows = onWindows.app-lgx;
+            app-lgx-verify-windows = onWindows.app-lgx-verify;
+            tests-windows = onWindows.tests;
           };
           checks = {
             app-lgx-verify = appLgxVerifyCheck;
@@ -395,6 +456,7 @@ PY
       bySystem = lib.genAttrs systems perSystem;
     in
     {
+      lib = lib.genAttrs systems (s: bySystem.${s}.lib);
       packages = lib.genAttrs systems (s: bySystem.${s}.packages);
       checks = lib.genAttrs systems (s: bySystem.${s}.checks);
       devShells = lib.genAttrs systems (s: bySystem.${s}.devShells);
