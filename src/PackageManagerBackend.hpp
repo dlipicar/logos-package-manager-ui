@@ -149,6 +149,15 @@ private:
         RequestState state = RequestState::None;
         std::string handle;
         std::string message;
+        ::logos::installer::PendingRequest::Kind kind = ::logos::installer::PendingRequest::Kind::Install;
+        std::string version;
+
+        // What was asked for is there already: Basecamp has done it, and only its answer is still to be read.
+        bool doneIn(const ::logos::installer::PackageRowData& row) const {
+            if (state != RequestState::Waiting) return false;
+            if (kind == ::logos::installer::PendingRequest::Kind::Uninstall) return !row.is_installed;
+            return row.is_installed && row.installed_version == version;
+        }
     };
 
     ::logos::sdk::Result<void> refreshLocked();
