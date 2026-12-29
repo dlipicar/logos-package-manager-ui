@@ -2,12 +2,11 @@ import QtQuick
 import QtTest
 
 import Logos.Theme
-import Logos.PackageManagerUi 1.0
-import PmuiFakes
 
-import "../../src/qml"
-import "../../src/qml/Installer/Types.js" as T
+import "../../qml"
+import "../../qml/Types.js" as PackageManagerUi
 import "FitChecks.js" as FitChecks
+import "Rows.js" as Rows
 
 // The Package Manager on the design system, from a phone to a desktop, as
 // Alisher's ADR-064 has it: the categories and types in a sidebar while the
@@ -24,18 +23,15 @@ TestCase {
     visible: true
     when: windowShown
 
-    // The host: `logos` hands the view its backend and model, here a fake.
     property var backend: null
-    property var logos: QtObject {
-        function module(name) { return testCase.backend }
-        function model(name, property, prefetch) { return testCase.backend ? testCase.backend.model : null }
-    }
 
     Component { id: fakeComp; FakeBackend {} }
     Component { id: viewComp; PackageManager {} }
 
     function init() {
         failOnWarning(/Binding loop/)
+        // What the views read and the backend does not send.
+        failOnWarning(/\/qml\/\w+\.(qml|js):\d+.*(TypeError|ReferenceError|Unable to assign)/)
         backend = fakeComp.createObject(testCase)
     }
 
@@ -51,7 +47,7 @@ TestCase {
     // phone's type and touch sizes.
     function makeView(w) {
         Theme.viewWidth = w
-        const view = createTemporaryObject(viewComp, testCase, { width: w, height: testCase.height })
+        const view = createTemporaryObject(viewComp, testCase, { width: w, height: testCase.height, backend: testCase.backend })
         verify(view)
         waitForRendering(view)
         return view
@@ -255,13 +251,12 @@ TestCase {
             compare(more.mapToItem(header, 0, 0).y, categories.mapToItem(header, 0, 0).y, "on the pickers' line")
     }
 
-    // ⋯ holds what the toolbar did: the filter, Install Local Package,
-    // Reload, Manage Repositories.
+    // ⋯ holds what the toolbar did: the filter, Reload, Manage Repositories.
     function test_more_does_what_the_toolbar_did() {
         const view = makeView(700)
         let menu = openMore(view)
         mouseClick(findChild(menu, "pmui.moreReloadItem"))
-        compare(backend.reloads, 1)
+        compare(backend.called("refresh").length, 1)
 
         menu = openMore(view)
         mouseClick(findChild(menu, "pmui.moreShowUnavailableItem"))
@@ -270,27 +265,16 @@ TestCase {
         menu = openMore(view)
         verify(findChild(menu, "pmui.moreShowUnavailableItem").checked)
         mouseClick(findChild(menu, "pmui.moreRepositoriesItem"))
-        compare(backend.repositoryRequests, 1)
+        compare(backend.called("manageRepositories").length, 1)
     }
 
-    // An install running leaves Install Local Package and Manage
-    // Repositories usable: a local install waits its turn, and the
-    // repositories are Basecamp's Settings. Reload waits for it to end.
-    function test_an_install_running_leaves_the_toolbar_usable() {
+    // A list being read is not asked for again meanwhile.
+    function test_reload_waits_for_the_list_being_read() {
         const view = makeView(1280)
-        backend.isInstalling = true
-        verify(find(view, "pmui.installLocalButton").enabled)
-        verify(find(view, "pmui.repositoriesButton").enabled)
+        verify(find(view, "pmui.reloadButton").enabled)
+        backend.loading = true
         verify(!find(view, "pmui.reloadButton").enabled)
-    }
-
-    function test_an_install_running_leaves_more_usable() {
-        const view = makeView(700)
-        backend.isInstalling = true
-        const menu = openMore(view)
-        verify(findChild(menu, "pmui.moreInstallLocalItem").enabled)
-        verify(findChild(menu, "pmui.moreRepositoriesItem").enabled)
-        verify(!findChild(menu, "pmui.moreReloadItem").enabled)
+        verify(find(view, "pmui.repositoriesButton").enabled)
     }
 
     // ── Phone ──
@@ -423,7 +407,7 @@ TestCase {
         const uninstall = findChild(card.menu, "pmui.cardMenu.uninstall")
         verify(uninstall.visible)
         mouseClick(uninstall)
-        compare(backend.confirms, [["uninstall", "waku_module"]])
+        compare(backend.called("uninstall"), ["uninstall waku_module"])
         tryCompare(card.menu, "visible", false)
         verify(!findChild(cardFor(view, "chat_module").menu, "pmui.cardMenu.uninstall").visible,
                "not installed")
@@ -464,7 +448,7 @@ TestCase {
     // A request to show a package fills the search with its name.
     function test_showing_a_package_searches_for_it() {
         const view = makeView(1280)
-        backend.revealRequested("d1", "packages.show", "Wallet")
+        backend.revealRequested({ dispatch: "d1", intent: "packages.show", name: "Wallet" })
         compare(find(view, "pmui.header").searchText, "Wallet")
         compare(backend.searchText, "Wallet")
     }
@@ -495,12 +479,10 @@ TestCase {
         const view = makeView(1280)
         const store = find(view, "pmui.BackendStore")
         const target = backend.shown[1].name
-        backend.revealRequested("d1", data.intent, target)
+        backend.revealRequested({ dispatch: "d1", intent: data.intent, name: target })
         tryCompare(store.selectedPackageDetails, "name", target)
-        tryCompare(backend.revealAnswers, "length", 1)
-        compare(backend.revealAnswers[0][0], "d1")
-        verify(backend.revealAnswers[0][1])
-        compare(backend.confirms.length, 0)
+        compare(backend.called("reveal"), ["reveal d1 true"])
+        compare(backend.called("install").concat(backend.called("uninstall")), [])
     }
 
     // ── A package's own actions, in its details ──
@@ -558,10 +540,10 @@ TestCase {
         const view = makeView(390)
         openDetails(view, "waku_module")
         const opened = backend.shown.findIndex(r => r.name === "waku_module")
-        backend.pushSortRole("size")
+        backend.setFilter({ sortRole: "size" })
         verify(backend.shown[opened].name !== "waku_module", "the rows moved")
         mouseClick(find(view, "pmui.DetailsPanel.uninstall"))
-        compare(backend.confirms, [["uninstall", "waku_module"]])
+        compare(backend.called("uninstall"), ["uninstall waku_module"])
     }
 
     function test_the_details_action_runs_on_their_package() {
@@ -570,7 +552,7 @@ TestCase {
         const pill = find(view, "pmui.DetailsPanel.action")
         compare(pill.action, PackageManagerUi.Install)
         mouseClick(pill)
-        compare(backend.confirms, [["install", "chat_module"]])
+        compare(backend.called("install"), ["install chat_module 0.4.2 " + Rows.repo])
     }
 
     // A version picked in the details moves the row, and the details, read
@@ -581,7 +563,7 @@ TestCase {
         const picker = find(view, "pmui.DetailsPanel.version")
         compare(picker.count, 2)
         picker.activated(1)
-        compare(backend.versionPicks, [[backend.shown.findIndex(r => r.name === "chat_ui"), 1]])
+        compare(backend.called("version"), ["version chat_ui 1"])
         compare(picker.displayText, "0.3.1")
         compare(find(view, "pmui.DetailsPanel").details.version, "0.3.1")
     }
@@ -597,27 +579,27 @@ TestCase {
         verify(pill.installing)
         compare(card.details.installStatus, PackageManagerUi.Installing)
         backend.setRow("chat_module", { installStatus: PackageManagerUi.Installed,
+                                        installed: true, canUninstall: true,
                                         installedVersion: "0.4.2", rowAction: PackageManagerUi.NoOp })
         compare(card.details.installStatus, PackageManagerUi.Installed)
         verify(find(view, "pmui.DetailsPanel.uninstall").visible, "the user's now: it can go again")
     }
 
     // The removal stages, with their words.
-    readonly property var removalStages: [[T.InstallStage.UninstallQueued, "Uninstall queued"],
-                                          [T.InstallStage.Uninstalling, "Uninstalling…"]]
+    readonly property var removalStages: [[PackageManagerUi.InstallStage.UninstallQueued, "Uninstall queued"],
+                                          [PackageManagerUi.InstallStage.Uninstalling, "Uninstalling…"]]
 
     // An uninstall approved for its turn, then being removed (basecamp#593):
     // the action says so and can't run, its help names no version to move to,
-    // and Uninstall isn't offered again. Nothing said so, so the click seemed
-    // to do nothing.
+    // and Uninstall isn't offered again. Upgrades come in a later release.
     function test_an_uninstall_says_queued_then_uninstalling() {
         const view = makeView(390)
         openDetails(view, "chat_ui")
         const pill = find(view, "pmui.DetailsPanel.action")
         const help = find(view, "pmui.DetailsPanel.actionHelp")
         compare(pill.action, PackageManagerUi.Upgrade)
-        verify(pill.runnable)
-        compare(help.text, "v0.3.1 → v0.4.0")
+        verify(!pill.runnable)
+        compare(help.text, "Upgrades come in a later release.")
         for (const [stage, word] of removalStages) {
             backend.setRow("chat_ui", { installStage: stage })
             compare(pill.contentItem.text, word)
@@ -625,7 +607,7 @@ TestCase {
             verify(!help.visible, word)
             verify(!find(view, "pmui.DetailsPanel.uninstall").visible, word)
             mouseClick(pill)
-            compare(backend.confirms.length, 0, word)
+            compare(backend.called("install").concat(backend.called("uninstall")), [], word)
         }
     }
 
@@ -635,16 +617,15 @@ TestCase {
         const view = makeView(390)
         openDetails(view, "chat_ui")
         const pill = find(view, "pmui.DetailsPanel.action")
-        backend.setRow("chat_ui", { installStage: T.InstallStage.Uninstalling })
+        backend.setRow("chat_ui", { installStage: PackageManagerUi.InstallStage.Uninstalling })
         verify(!pill.runnable)
         verify(!find(view, "pmui.DetailsPanel.uninstall").visible)
-        backend.setRow("chat_ui", { installStage: T.InstallStage.None })
+        backend.setRow("chat_ui", { installStage: PackageManagerUi.InstallStage.None })
         compare(pill.contentItem.text, "Upgrade")
-        verify(pill.runnable)
-        compare(find(view, "pmui.DetailsPanel.actionHelp").text, "v0.3.1 → v0.4.0")
         verify(find(view, "pmui.DetailsPanel.uninstall").visible, "still installed")
-        backend.setRow("chat_ui", { installStage: T.InstallStage.Uninstalling })
-        backend.setRow("chat_ui", { installStage: T.InstallStage.None, installedVersion: "",
+        backend.setRow("chat_ui", { installStage: PackageManagerUi.InstallStage.Uninstalling })
+        backend.setRow("chat_ui", { installStage: PackageManagerUi.InstallStage.None, installedVersion: "",
+                                    installed: false, canUninstall: false,
                                     installStatus: PackageManagerUi.NotInstalled,
                                     rowAction: PackageManagerUi.Install })
         compare(pill.contentItem.text, "Install")
@@ -681,11 +662,11 @@ TestCase {
             verify(!pill.runnable, word)
             verify(rowPart(view, "waku_module", "pmui.rowUninstall").visible, word + ": another's stays")
         }
-        backend.setRow("chat_ui", { installStage: T.InstallStage.None })
+        backend.setRow("chat_ui", { installStage: PackageManagerUi.InstallStage.None })
         verify(rowPart(view, "chat_ui", "pmui.rowUninstall").visible, "still installed")
-        verify(rowPart(view, "chat_ui", "pmui.ActionPill").runnable)
-        backend.setRow("chat_ui", { installStage: T.InstallStage.Uninstalling })
-        backend.setRow("chat_ui", { installStage: T.InstallStage.None, installedVersion: "",
+        backend.setRow("chat_ui", { installStage: PackageManagerUi.InstallStage.Uninstalling })
+        backend.setRow("chat_ui", { installStage: PackageManagerUi.InstallStage.None, installedVersion: "",
+                                    installed: false, canUninstall: false,
                                     installStatus: PackageManagerUi.NotInstalled,
                                     rowAction: PackageManagerUi.Install })
         verify(!rowPart(view, "chat_ui", "pmui.rowUninstall").visible, "gone")
@@ -709,8 +690,113 @@ TestCase {
             compare(card.cardAction.contentItem.text, word)
             verify(!card.cardAction.runnable, word)
         }
-        backend.setRow("chat_ui", { installStage: T.InstallStage.None })
+        backend.setRow("chat_ui", { installStage: PackageManagerUi.InstallStage.None })
         verify(uninstall.visible, "still installed")
+    }
+
+    // ── What the backend says, on the page ──
+
+    // Every section has its rows' name for it, and every cell what its row says.
+    function test_the_table_says_what_the_rows_say() {
+        backend.all = Rows.catalogue().concat([
+            Rows.installed("notes_ui", Rows.offline({ displayName: "Notes", packageType: "app", version: "2.0.0", sizeBytes: "1024",
+                                                      releaseDate: "2026-10-09T10:00:00Z" }))])
+        backend.refilter()
+        const view = makeView(1600)
+        const list = find(view, "pmui.packageList")
+        compare(list.sectionLabels[Rows.repo], "Logos Modules")
+        compare(list.sectionLabels["local"], "Offline catalogue")
+        const row = rowPart(view, "notes_ui", "pmui.versionCell").parent.parent
+        const texts = textsIn(row.parent)
+        for (const said of ["Notes", "app", "2.0.0", "1.0 KB", new Date("2026-10-09T10:00:00Z").toLocaleDateString(Qt.locale(), Locale.ShortFormat)])
+            verify(texts.includes(said), said + " in " + texts)
+        verify(textsIn(list).includes("Offline catalogue"), "the section's title")
+        verify(rowPart(view, "notes_ui", "pmui.rowUninstall").visible)
+    }
+
+    // Where a package is from has an icon: the backend says one source, and none for what it does not know.
+    function test_the_source_column() {
+        const view = makeView(1600)
+        verify(rowPart(view, "waku_module", "pmui.sourceIcon").visible)
+        backend.setRow("waku_module", { downloadSource: PackageManagerUi.NoSource })
+        verify(!rowPart(view, "waku_module", "pmui.sourceIcon").visible)
+    }
+
+    // A column is sortable where the backend sorts by it, under its own name for it.
+    function test_sorting_by_what_the_backend_sorts_by() {
+        const view = makeView(1600)
+        const list = find(view, "pmui.packageList")
+        compare(list.columns.filter(c => c.sortable).map(c => c.role), ["displayName", "sizeBytes"])
+        list.sortRequested("sizeBytes", Qt.DescendingOrder)
+        compare(backend.sortRole, "size")
+        compare(backend.shown[0].name, "wallet_ui")
+        compare(list.sortRole, "sizeBytes")
+        compare(list.sortOrder, Qt.DescendingOrder)
+        list.sortRequested("displayName", Qt.AscendingOrder)
+        compare(backend.shown[0].name, "accounts_module")
+        compare(list.sortRole, "displayName")
+    }
+
+    // The backend also says by an event that it answered, with less in it: that is not what the details show.
+    function test_the_details_are_the_answer() {
+        const view = makeView(1280)
+        openDetails(view, "waku_module")
+        const shown = find(view, "pmui.DetailsPanel").details
+        backend.packageDetailsLoaded({ name: "waku_module", displayName: "Waku" })
+        compare(find(view, "pmui.DetailsPanel").details, shown)
+        compare(shown.repositoryLabel, "Logos Modules")
+        compare(shown.dependencies, ["storage_module >=0.3.0"])
+    }
+
+    // Closed before the answer came, they stay closed.
+    function test_an_answer_after_closing_opens_nothing() {
+        const view = makeView(1280)
+        const store = find(view, "pmui.BackendStore")
+        backend.held = []
+        verify(store.showDetailsForName("waku_module"))
+        store.clearSelectedDetails()
+        backend.held.forEach(now => now())
+        verify(!view.detailOpen)
+        verify(!find(view, "pmui.detailsPanel").panelOpen)
+    }
+
+    // Uninstalled, and in no catalogue: its details close with it.
+    function test_the_details_of_a_package_that_is_gone_close() {
+        const view = makeView(1280)
+        openDetails(view, "waku_module")
+        // A search that leaves it out does not take it away.
+        backend.setFilter({ searchText: "wallet" })
+        compare(find(view, "pmui.DetailsPanel").details.name, "waku_module")
+        backend.all = backend.all.filter(r => r.name !== "waku_module")
+        backend.setFilter({ searchText: "" })
+        verify(!view.detailOpen)
+        tryVerify(() => !find(view, "pmui.messageNotice").shown)
+    }
+
+    // A refusal is said, with what was refused.
+    function test_a_refusal_is_said() {
+        const view = makeView(1280)
+        backend.refusal = { code: "not-connected", message: "no intents_module route" }
+        mouseClick(rowPart(view, "chat_module", "pmui.ActionPill"))
+        const notice = find(view, "pmui.messageNotice")
+        verify(notice.shown)
+        compare(notice.message, "chat_module: no intents_module route")
+        store_dismiss(view)
+        backend.requestSettled({ handle: "h", package: "chat_module", version: "0.4.2", kind: 0, resolution: "denied",
+                                 approved: false, error: "" })
+        compare(notice.message, "chat_module: not approved")
+    }
+    function store_dismiss(view) { find(view, "pmui.BackendStore").dismissMessage() }
+
+    // While Basecamp has a request about it, a package's row offers nothing else.
+    function test_a_row_with_a_request_waits_for_basecamp() {
+        const view = makeView(1280)
+        backend.setRow("waku_module", { requestState: 1 })
+        const pill = rowPart(view, "waku_module", "pmui.ActionPill")
+        compare(pill.contentItem.text, "Waiting for Basecamp")
+        verify(!rowPart(view, "waku_module", "pmui.rowUninstall").visible)
+        backend.setRow("waku_module", { requestState: 0 })
+        verify(rowPart(view, "waku_module", "pmui.rowUninstall").visible)
     }
 
     // ── Loading ──
@@ -718,8 +804,9 @@ TestCase {
     // A first load that failed knows nothing: not "no repositories".
     function test_a_first_load_that_failed_says_so_and_retries() {
         const view = makeView(1280)
-        backend.repositoryCount = 0
-        backend.totalCount = 0
+        backend.repositoriesTotal = 0
+        backend.all = []
+        backend.refilter()
         backend.loaded = false
         backend.loadError = "the catalog"
         const failed = find(view, "pmui.loadErrorView")
@@ -727,12 +814,28 @@ TestCase {
         compare(failed.message, "Couldn't read the catalog.")
         compare(find(view, "pmui.noRepositoriesView").visible, false)
         mouseClick(find(view, "pmui.loadErrorView.retry"))
-        compare(backend.reloads, 1)
-        backend.totalCount = 0
+        compare(backend.called("refresh").length, 1)
         backend.loaded = true
         backend.loadError = ""
         compare(failed.visible, false)
         verify(find(view, "pmui.noRepositoriesView").visible)
+    }
+
+    // Nothing anywhere: said once the list is read, and not of a search that finds nothing.
+    function test_no_packages_at_all() {
+        backend.repositoriesTotal = 0
+        const view = makeView(1280)
+        const none = find(view, "pmui.noRepositoriesView")
+        const list = find(view, "pmui.packageList")
+        backend.setFilter({ searchText: "nothing has this name" })
+        verify(!none.visible)
+        verify(list.visible)
+        backend.all = []
+        backend.setFilter({ searchText: "" })
+        verify(none.visible)
+        verify(!list.visible)
+        backend.loaded = false
+        verify(!none.visible, "not read yet")
     }
 
     // A reload that failed keeps the list, and says so.
@@ -740,10 +843,10 @@ TestCase {
         const view = makeView(1280)
         const notice = find(view, "pmui.messageNotice")
         backend.loaded = false
-        backend.loadFailed("the catalog")
+        backend.loadFailed({ error: "the catalog" })
         compare(notice.shown, false, "a first load's failure is the page's to say")
         backend.loaded = true
-        backend.loadFailed("the catalog")
+        backend.loadFailed({ error: "the catalog" })
         tryVerify(() => notice.shown)
         compare(notice.message,
                 "Couldn't reload the packages: couldn't read the catalog. The list is the one from before.")
@@ -755,10 +858,11 @@ TestCase {
     // logos-basecamp#328: published packages are portable, so a dev build
     // lists them all as unavailable. It says it's the build, not the package.
     function makeDevBuild() {
-        backend.hostVariant = "linux-arm64-dev"
-        for (const r of backend.all)
-            backend.setRow(r.name, { available: false, notAvailableReason: 2,
-                                     rowAction: PackageManagerUi.NotAvailable })
+        backend.hostVariant = "linux-aarch64-dev"
+        backend.all = backend.all.map(r => Rows.pkg(r.name, {
+            category: r.category, rowAction: PackageManagerUi.NotAvailable,
+            notAvailableReason: PackageManagerUi.NotAvailableReason.BuildFlavorMismatch
+        }))
         backend.refilter()
     }
 
@@ -777,7 +881,7 @@ TestCase {
     }
     function test_a_dev_build_fits(data) {
         makeDevBuild()
-        backend.pushShowUnavailable(true)
+        backend.setFilter({ showUnavailable: true })
         const view = makeView(data.width)
         const notice = find(view, "pmui.devBuildNotice")
         verify(notice.visible)
@@ -805,36 +909,12 @@ TestCase {
     }
     function test_a_dev_builds_packages_need_a_portable_build(data) {
         makeDevBuild()
-        backend.pushShowUnavailable(true)
+        backend.setFilter({ showUnavailable: true })
         const view = makeView(data.width)
         const pill = find(view, "pmui.ActionPill")
         compare(pill.helpText, "Needs a portable build of Basecamp.")
         openDetails(view, "waku_module")
         if (data.tag === "phone")
             compare(find(view, "pmui.DetailsPanel.action").helpText, "Needs a portable build of Basecamp.")
-    }
-
-    // ── The test's own stub ──
-
-    // The enums the views read are the backend's: the stub these tests run
-    // on says what src/package_manager_ui.rep says.
-    function test_the_enum_stub_matches_the_backend() {
-        const xhr = new XMLHttpRequest()
-        xhr.open("GET", Qt.resolvedUrl("../../src/package_manager_ui.rep"), false)
-        xhr.send()
-        verify(xhr.responseText.length > 0, "the .rep is readable (QML_XHR_ALLOW_FILE_READ=1)")
-        const pattern = /ENUM\s+\w+\s*\{([^}]*)\}/g
-        let count = 0
-        for (let m; (m = pattern.exec(xhr.responseText)) !== null; ) {
-            for (const entry of m[1].split(",")) {
-                const pair = entry.replace(/\/\/.*$/mg, "").split("=")
-                if (pair.length !== 2)
-                    continue
-                const name = pair[0].trim(), value = Number(pair[1].trim())
-                compare(PackageManagerUi[name], value, "PackageManagerUi." + name)
-                ++count
-            }
-        }
-        verify(count > 30, "read the .rep's enums")
     }
 }

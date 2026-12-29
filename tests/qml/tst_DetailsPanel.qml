@@ -1,14 +1,11 @@
 import QtQuick
 import QtTest
 
-import Logos.Controls
-import Logos.PackageManagerUi 1.0
-import Panels
+import "../../qml"
+import "../../qml/Types.js" as Types
+import "Rows.js" as Rows
 
-import "../../src/qml/Installer/Types.js" as T
-
-// Why a package's version can't be planned, in its details (basecamp#595):
-// first, above what they list. It was a line at the bottom, out of sight.
+// What a package's details say, from what the backend answers about it.
 TestCase {
     id: testCase
     name: "DetailsPanel"
@@ -19,31 +16,10 @@ TestCase {
 
     Component { id: panelComp; DetailsPanel { width: 380; height: 600 } }
 
-    // Chat UI 0.4.0 needs Delivery 0.4.0 or newer, and the newest is 0.3.0.
-    readonly property var deliveryTooOld: [{
-        name: "delivery_module", displayName: "Delivery", found: true, conflict: true,
-        conflictCause: "missing", newestVersion: "0.3.0", newestIn: "Logos Modules",
-        needs: [{ name: "chat_ui", displayName: "Chat UI", version: "0.4.0", range: ">=0.4.0",
-                  anyRelease: false, chosen: false }]
-    }]
-    readonly property string why:
-        "Chat UI 0.4.0 needs Delivery 0.4.0 or newer. The newest in Logos Modules is 0.3.0."
-
-    function chatUi(extra) {
-        const r = { name: "chat_ui", displayName: "Chat UI", description: "The chat app.",
-                    version: "0.4.0", installedVersion: "0.3.1",
-                    installStatus: PackageManagerUi.UpgradeAvailable, rowAction: PackageManagerUi.Upgrade,
-                    installStage: T.InstallStage.None, installType: "user",
-                    availableVersions: [{ version: "0.4.0" }, { version: "0.3.1" }],
-                    selectedVersionIndex: 0, blockedBy: [] }
-        for (const k in extra) r[k] = extra[k]
-        return r
-    }
-
-    // As on a phone: the details end with the row's actions.
-    function make(details, row) {
+    // `beside` a table, whose row has its action and Uninstall; else, as on a phone, the details end with them.
+    function make(row, extra, beside) {
         const panel = createTemporaryObject(panelComp, testCase,
-                                            { details: details, row: row, showActions: true })
+                                            { details: Rows.details(row, extra || {}), row: row, showActions: !beside })
         verify(panel)
         waitForRendering(panel)
         return panel
@@ -55,37 +31,62 @@ TestCase {
         return item
     }
 
-    function test_why_comes_first_and_once() {
-        const r = chatUi({ blockedBy: deliveryTooOld })
-        const panel = make(r, r)
-        const notice = find(panel, "pmui.DetailsPanel.blocked")
-        verify(notice.visible)
-        compare(notice.message, why)
-        compare(notice.severity, LogosNotice.Warning)
-        compare(notice.messageItem.textFormat, TextEdit.PlainText)
-        verify(notice.mapToItem(panel, 0, 0).y < find(panel, "pmui.DetailsPanel.text").mapToItem(panel, 0, 0).y)
-        verify(!find(panel, "pmui.DetailsPanel.actionHelp").visible, "not said again under the action")
-        compare(find(panel, "pmui.DetailsPanel.action").contentItem.text, "Can't upgrade")
+    function lines(panel) { return find(panel, "pmui.DetailsPanel.text").text.split("\n").filter(l => l.length > 0) }
+
+    function test_what_it_says_of_a_package() {
+        compare(lines(make(Rows.pkg("chat_module", {
+            displayName: "Chat", description: "Private group chat.", category: "Chat", version: "0.4.2"
+        }), { dependencies: ["waku_module >=0.4.0"] })), [
+            "Chat", "Package: chat_module", "Description: Private group chat.", "Type: module", "Category: Chat",
+            "Repository: Logos Modules", "Status: Not Installed", "Release version: 0.4.2", "Manifest digest: ab12cd34ef56",
+            "Dependencies:", "  • waku_module >=0.4.0"
+        ])
     }
 
-    // The live row comes first: once its version can be planned, the notice
-    // goes, though the details were read before. With no row on the page,
-    // what the details were read with.
-    function test_the_live_row_says_whether_it_is_blocked() {
-        const panel = make(chatUi({ blockedBy: deliveryTooOld }), chatUi())
-        const notice = find(panel, "pmui.DetailsPanel.blocked")
-        verify(!notice.visible)
-        verify(find(panel, "pmui.DetailsPanel.actionHelp").visible)
-        panel.row = null
-        verify(notice.visible)
+    function test_what_it_says_of_one_with_an_upgrade() {
+        const said = lines(make(Rows.installed("chat_ui", {
+            packageType: "app", version: "0.4.0", installedVersion: "0.3.1", installStatus: Types.InstallStatus.UpgradeAvailable
+        })))
+        compare(said.slice(2), ["Type: app", "Category: General", "Repository: Logos Modules", "Status: Upgrade Available",
+                                "Installed version: 0.3.1", "Release version: 0.4.0", "Manifest digest: ab12cd34ef56",
+                                "Dependencies: None"])
     }
 
-    // What is under way, or a failure, says so instead, as its action does.
-    function test_an_install_under_way_or_failed_comes_first() {
-        const installing = chatUi({ blockedBy: deliveryTooOld, installStatus: PackageManagerUi.Installing })
-        verify(!find(make(installing, installing), "pmui.DetailsPanel.blocked").visible)
-        const failed = chatUi({ blockedBy: deliveryTooOld, installStatus: PackageManagerUi.Failed,
-                                rowAction: PackageManagerUi.Retry })
-        verify(!find(make(failed, failed), "pmui.DetailsPanel.blocked").visible)
+    // Without a repository's address, where it is from stands by itself.
+    function test_the_offline_catalogue_is_no_repository() {
+        const said = lines(make(Rows.pkg("chat_ui", Rows.offline())))
+        verify(said.includes("Offline catalogue"), said)
+        verify(!said.some(l => l.indexOf("Repository") === 0), said)
+    }
+
+    // The backend has no keyring: "untrusted" is its word for every key.
+    function test_it_gives_no_verdict_on_the_key() {
+        const said = find(make(Rows.pkg("chat_ui", { signerFingerprint: "0a1b", trustStatus: "untrusted" })),
+                          "pmui.DetailsPanel.text").text
+        verify(said.toLowerCase().indexOf("trust") < 0, said)
+    }
+
+    // The versions come with the details, not with the row: one is no choice beside a table, which shows it.
+    function test_a_version_is_picked_here() {
+        const two = { availableVersions: ["0.4.0", "0.3.1"] }
+        const row = Rows.pkg("chat_ui", { version: "0.4.0", versionTotal: 2 })
+        for (const beside of [true, false]) {
+            const panel = make(row, two, beside)
+            const picker = find(panel, "pmui.DetailsPanel.version")
+            verify(picker.visible)
+            compare(picker.model, two.availableVersions)
+            compare(picker.displayText, "0.4.0")
+            compare(find(panel, "pmui.DetailsPanel.action").visible, !beside)
+            compare(find(panel, "pmui.DetailsPanel.actionHelp").visible, !beside)
+        }
+        compare(findChild(make(row, { availableVersions: ["0.4.0"] }, true), "pmui.DetailsPanel.actions"), null)
+    }
+
+    function test_uninstall_where_the_backend_says_so() {
+        const offers = row => find(make(row), "pmui.DetailsPanel.uninstall").visible
+        verify(offers(Rows.installed("chat_ui")))
+        verify(!offers(Rows.pkg("chat_ui")), "not installed")
+        verify(!offers(Rows.installed("chat_ui", { canUninstall: false })), "comes with Basecamp")
+        verify(!offers(Rows.installed("chat_ui", { requestState: 1 })), "asked for already")
     }
 }

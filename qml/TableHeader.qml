@@ -10,30 +10,14 @@ import Logos.Layouts
 
 // Table header: the install-state tabs, and beside them while they fit,
 // under them when not, the toolbar: the category and type pickers
-// (while the sidebar that holds them is hidden), the filter, Install Local
-// Package, Reload and Manage Repositories, which fold into one ⋯ when they
-// don't fit, as Alisher's ADR-064 has them.
-//
-// The bulk button is now ONE: Install + Uninstall got merged into a
-// single user-chosen-per-row plan that fires from "Run Actions". The
-// previous two-button arrangement enabled both buttons whenever a mixed
-// selection (some installed + some not) was active, and each silently
-// acted on its own subset — the original source of the "what's this
-// going to do?" confusion. Uninstall is now per-row only (kebab ⋮).
+// (while the sidebar that holds them is hidden), the filter, Reload and Manage
+// Repositories, which fold into one ⋯ when they don't fit, as Alisher's ADR-064
+// has them.
 LogosItemLayout {
     id: root
     objectName: "pmui.tableHeader"
 
     property bool isLoading: false
-    // Number of selected rows that resolve to a runnable RowAction
-    // (anything other than NoOp / NotAvailable). Drives the
-    // "Run Actions (N)" button label and enabled state. Bound via
-    // BackendStore from PackageManagerBackend::refreshActionSummary().
-    property int runnableActionCount: 0
-    // { install, upgrade, downgrade, reinstall, retry } — non-zero
-    // counts only. Forwarded to the confirm-summary popup so the user
-    // sees exactly what's about to run before "Run Actions" fires.
-    property var actionSummary: ({})
 
     // Install-state tab: 0 = All, 1 = Installed, 2 = Not Installed. "All" is
     // all install states — availability is the separate filter below, so it
@@ -56,13 +40,6 @@ LogosItemLayout {
     signal typeSelected(int index)
 
     signal reloadClicked()
-    // Click on "Install Local Package". The parent QML owns the file picker —
-    // this signal only says the user asked for one.
-    // Click on the new bulk button. The parent QML is responsible for
-    // opening the confirm-summary popup (driven by `actionSummary`) and
-    // calling `BackendStore.runSelectedActions()` on confirm; this
-    // signal does NOT execute anything directly.
-    signal runActionsClicked()
     signal stateRequested(int state)
     // Requests navigation to basecamp Settings → Repositories.
     signal repositoriesClicked()
@@ -192,22 +169,6 @@ LogosItemLayout {
                 radius: Theme.spacing.radiusLarge
                 text: qsTr("Manage Repositories")
                 onClicked: root.repositoriesClicked()
-            }
-
-            // Single bulk-action button. Currently hidden — the bulk
-            // selection / confirm-summary surface is off (see the
-            // RunActionsConfirm comment block in PackageManager.qml), and the
-            // backend's bulk path is a stub.
-            LogosButton {
-                visible: false
-                Layout.preferredWidth: 160
-                Layout.preferredHeight: Theme.size.controlLarge
-                radius: Theme.spacing.radiusLarge
-                text: root.runnableActionCount > 0
-                      ? qsTr("Run Actions (%1)").arg(root.runnableActionCount)
-                      : qsTr("Run Actions")
-                enabled: root.runnableActionCount > 0
-                onClicked: root.runActionsClicked()
             }
 
             // Folded, the same actions in a menu.

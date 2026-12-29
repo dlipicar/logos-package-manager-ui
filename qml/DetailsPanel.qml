@@ -8,8 +8,6 @@ import Logos.Icons
 import "Types.js" as PackageManagerUi
 
 
-import "Availability.js" as Availability
-import "Stages.js" as Stages
 import "PackageRows.js" as PackageRows
 
 // Right-side details panel
@@ -19,8 +17,9 @@ Rectangle {
 
     property var details: ({})
     // The package's row in the list, live, and whether the card ends with its
-    // version, action and Uninstall: for when the list beside doesn't show
-    // them, or isn't beside.
+    // action and Uninstall: for when the list beside doesn't show them, or
+    // isn't beside. Its version is picked here either way, where its catalogue
+    // has more than one: a row of the list says only which it has.
     property var row: null
     property string hostVariant: ""
     property bool showActions: false
@@ -37,23 +36,6 @@ Rectangle {
 
     QtObject {
         id: d
-        // Named so the integration suite can call formatDetails directly. Its
-        // "drawn from" branch only fires for a package one catalog draws from
-        // another, which no live fixture catalog produces — clicking a row can
-        // never reach it.
-        objectName: "pmui.DetailsPanel.formatter"
-
-        // The live row's, else what the details were read with.
-        readonly property var shown: root.row || root.details || ({})
-        readonly property var blockedBy: Array.from(shown.blockedBy || [])
-        // As its pill: what is under way says so instead.
-        readonly property bool blocked: blockedBy.length > 0
-            && (shown.installStatus | 0) !== PackageManagerUi.Installing
-            && !Stages.removing(shown.installStage | 0)
-            && (shown.rowAction | 0) !== PackageManagerUi.NoOp
-            && (shown.rowAction | 0) !== PackageManagerUi.NotAvailable
-            && (shown.rowAction | 0) !== PackageManagerUi.Retry
-
 
         function formatDetails(detail) {
             if (!detail || !detail.name) return ""
@@ -69,33 +51,23 @@ Rectangle {
             }
             out += qsTr("Description: %1")
                 .arg(detail.description || qsTr("No description available")) + "\n\n"
-            if (detail.type)     out += qsTr("Type: %1").arg(detail.type) + "\n"
+            if (detail.packageType) out += qsTr("Type: %1").arg(detail.packageType) + "\n"
             if (detail.category) out += qsTr("Category: %1").arg(detail.category) + "\n"
 
-            // Which catalog this came from, and — when they differ — which
-            // catalog actually publishes it. A catalog can draw packages from
-            // other catalogs, and such a row is listed under the repository
-            // the user added, so the list alone cannot say whose bytes these
-            // are. This is the only place that answers it.
-            var repoLabel   = detail.repositoryDisplayName || detail.repositoryName || ""
-            var originLabel = detail.originRepositoryDisplayName
-                              || detail.originRepositoryName || ""
-            if (repoLabel) {
-                out += (originLabel && originLabel !== repoLabel)
-                       ? qsTr("Repository: %1 (drawn from %2)").arg(repoLabel).arg(originLabel) + "\n"
-                       : qsTr("Repository: %1").arg(repoLabel) + "\n"
+            // Where the list has it. A repository has an address; the offline
+            // catalogue, and what is in none, say what they are.
+            if (detail.repositoryLabel) {
+                out += (detail.repositoryUrl ? qsTr("Repository: %1").arg(detail.repositoryLabel)
+                                             : detail.repositoryLabel) + "\n"
             }
 
             var status           = detail.installStatus | 0
             var releaseVersion   = detail.version          || ""
-            var releaseHash      = detail.hash             || ""
             var installedVersion = detail.installedVersion || ""
-            var installedHash    = detail.installedHash    || ""
 
             if (status === PackageManagerUi.Installed) {
                 out += qsTr("Status: Installed") + "\n"
                 if (installedVersion) out += qsTr("Installed version: %1").arg(installedVersion) + "\n"
-                if (installedHash)    out += qsTr("Installed hash: %1").arg(installedHash) + "\n"
             } else if (status === PackageManagerUi.Installing) {
                 out += qsTr("Status: Installing…") + "\n"
             } else if (status === PackageManagerUi.Failed) {
@@ -110,15 +82,14 @@ Rectangle {
                     out += qsTr("Status: Downgrade Available") + "\n"
                 else
                     out += qsTr("Status: Different Hash") + "\n"
-                out += qsTr("Installed: %1 (%2)")
-                    .arg(installedVersion).arg(installedHash) + "\n"
-                out += qsTr("Release:   %1 (%2)")
-                    .arg(releaseVersion).arg(releaseHash) + "\n"
+                out += qsTr("Installed version: %1").arg(installedVersion) + "\n"
+                out += qsTr("Release version: %1").arg(releaseVersion) + "\n"
             } else {
                 out += qsTr("Status: Not Installed") + "\n"
                 if (releaseVersion) out += qsTr("Release version: %1").arg(releaseVersion) + "\n"
-                if (releaseHash)    out += qsTr("Release hash: %1").arg(releaseHash) + "\n"
             }
+            // The release's: of what is on disk only where that is this release.
+            if (detail.manifestDigest) out += qsTr("Manifest digest: %1").arg(detail.manifestDigest) + "\n"
 
             var deps = detail.dependencies
             if (deps && deps.length > 0) {
@@ -161,17 +132,6 @@ Rectangle {
             }
         }
 
-        // ─── Why it can't be installed: first, not under its facts ───
-        LogosNotice {
-            objectName: "pmui.DetailsPanel.blocked"
-            Layout.fillWidth: true
-            shown: d.blocked
-            severity: LogosNotice.Warning
-            message: Availability.blockedText(d.blockedBy)
-            // A long range has no spaces to break at.
-            messageItem.wrapMode: TextEdit.Wrap
-        }
-
         // ─── Body: scrollable formatted text ───
         ScrollView {
             Layout.fillWidth: true
@@ -192,8 +152,11 @@ Rectangle {
 
         // ─── Last, the package's version, action and Uninstall ───
         Loader {
+            id: actions
             Layout.fillWidth: true
-            active: root.showActions && !!root.row
+            readonly property var versions: root.details && root.details.availableVersions
+                                            ? root.details.availableVersions : []
+            active: !!root.row && (root.showActions || versions.length > 1)
             visible: active
             sourceComponent: ColumnLayout {
                 objectName: "pmui.DetailsPanel.actions"
@@ -206,7 +169,8 @@ Rectangle {
                     VersionPicker {
                         objectName: "pmui.DetailsPanel.version"
                         visible: versions.length > 0
-                        row: root.row
+                        versions: actions.versions
+                        selectedIndex: root.row.selectedVersionIndex
                         Accessible.name: qsTr("Version")
                         onVersionPicked: function(versionIndex) { root.versionPicked(versionIndex) }
                     }
@@ -215,6 +179,7 @@ Rectangle {
                         id: pill
                         objectName: "pmui.DetailsPanel.action"
                         Layout.alignment: Qt.AlignVCenter
+                        visible: root.showActions
                         modelData: root.row
                         hostVariant: root.hostVariant
                         onActionRequested: function(action) { root.actionRequested(action) }
@@ -224,7 +189,7 @@ Rectangle {
 
                     LogosButton {
                         objectName: "pmui.DetailsPanel.uninstall"
-                        visible: PackageRows.canUninstall(root.row)
+                        visible: root.showActions && PackageRows.canUninstall(root.row)
                         compact: true
                         text: qsTr("Uninstall")
                         onClicked: root.uninstallRequested()
@@ -236,8 +201,7 @@ Rectangle {
                 LogosText {
                     objectName: "pmui.DetailsPanel.actionHelp"
                     Layout.fillWidth: true
-                    // Why it can't run is said above.
-                    visible: text.length > 0 && !d.blocked
+                    visible: root.showActions && text.length > 0
                     text: pill.helpText
                     color: Theme.palette.textTertiary
                     font.pixelSize: Theme.typography.secondaryText

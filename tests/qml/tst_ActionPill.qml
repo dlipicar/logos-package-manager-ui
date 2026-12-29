@@ -1,13 +1,11 @@
 import QtQuick
 import QtTest
 
-import Logos.PackageManagerUi 1.0
-import Controls
+import "../../qml"
+import "../../qml/Types.js" as Types
+import "Rows.js" as Rows
 
-import "../../src/qml/Installer/Types.js" as T
-
-// A row's action when its selected version can't be planned (basecamp#595):
-// it offered the action, and Basecamp's dialog then refused it unexplained.
+// A row's action, in the words of what the backend says about it.
 TestCase {
     id: testCase
     name: "ActionPill"
@@ -17,24 +15,7 @@ TestCase {
     when: windowShown
 
     Component { id: pillComp; ActionPill {} }
-
-    // Chat UI 0.4.0 needs Delivery 0.4.0 or newer, and the newest is 0.3.0.
-    readonly property var deliveryTooOld: [{
-        name: "delivery_module", displayName: "Delivery", found: true, conflict: true,
-        conflictCause: "missing", newestVersion: "0.3.0", newestIn: "Logos Modules",
-        needs: [{ name: "chat_ui", displayName: "Chat UI", version: "0.4.0", range: ">=0.4.0",
-                  anyRelease: false, chosen: false }]
-    }]
-    readonly property string why:
-        "Chat UI 0.4.0 needs Delivery 0.4.0 or newer. The newest in Logos Modules is 0.3.0."
-
-    function row(extra) {
-        const r = { name: "chat_ui", version: "0.4.0", installedVersion: "0.3.1",
-                    installStatus: PackageManagerUi.UpgradeAvailable, rowAction: PackageManagerUi.Upgrade,
-                    installStage: T.InstallStage.None, blockedBy: [] }
-        for (const k in extra) r[k] = extra[k]
-        return r
-    }
+    Component { id: spyComp; SignalSpy { signalName: "actionRequested" } }
 
     function make(r) {
         const pill = createTemporaryObject(pillComp, testCase, { modelData: r })
@@ -42,52 +23,61 @@ TestCase {
         return pill
     }
 
-    // It names what it can't do and does nothing; hovering says why.
-    function test_it_says_what_it_cannot_do_and_why() {
-        const upgrade = make(row({ blockedBy: deliveryTooOld }))
-        compare(upgrade.contentItem.text, "Can't upgrade")
-        verify(!upgrade.runnable)
-        compare(upgrade.helpText, why)
-        compare(make(row({ blockedBy: deliveryTooOld, rowAction: PackageManagerUi.Downgrade }))
-                    .contentItem.text, "Can't downgrade")
-        const install = make(row({ blockedBy: deliveryTooOld, installedVersion: "",
-                                   installStatus: PackageManagerUi.NotInstalled,
-                                   rowAction: PackageManagerUi.Install }))
-        compare(install.contentItem.text, "Not available")
-        verify(!install.runnable)
+    function test_what_it_says_and_whether_it_acts_data() {
+        const needs = Types.RowAction
+        return [
+            { tag: "to install", row: Rows.pkg("chat", { version: "0.4.0" }), text: "Install", help: "Installs v0.4.0", runs: true },
+            { tag: "installed", row: Rows.installed("chat", { version: "0.4.0" }), text: "Installed", help: "v0.4.0 installed" },
+            { tag: "nothing for this system", text: "Not available", help: "Not available for this platform.",
+              row: Rows.pkg("chat", { rowAction: needs.NotAvailable, notAvailableReason: Types.NotAvailableReason.PlatformMismatch }) },
+            // [Owner 2026-12-10] Upgrades come in a later release.
+            { tag: "to upgrade", text: "Upgrade", help: "Upgrades come in a later release.",
+              row: Rows.installed("chat", { rowAction: needs.Upgrade, installStatus: Types.InstallStatus.UpgradeAvailable }) },
+            // Before the person's yes and after it: the backend does not know which.
+            { tag: "asked for", text: "Waiting for Basecamp", help: "Basecamp asks you first, then does it.",
+              row: Rows.pkg("chat", { requestState: 1 }) },
+            { tag: "asked to go", text: "Waiting for Basecamp", help: "Basecamp asks you first, then does it.",
+              row: Rows.installed("chat", { requestState: 1 }) },
+            { tag: "refused", row: Rows.pkg("chat", { requestState: 3 }), text: "Install", help: "Installs v1.0.0", runs: true },
+            { tag: "failed", text: "Retry", help: "download failed", runs: true,
+              row: Rows.pkg("chat", { rowAction: needs.Retry, installStatus: Types.InstallStatus.Failed, errorMessage: "download failed" }) }
+        ]
     }
 
-    function test_one_that_can_be_planned_acts() {
-        const pill = make(row())
-        compare(pill.contentItem.text, "Upgrade")
-        verify(pill.runnable)
-        compare(pill.helpText, "v0.3.1 → v0.4.0")
+    function test_what_it_says_and_whether_it_acts(data) {
+        const pill = make(data.row)
+        compare(pill.contentItem.text, data.text)
+        compare(pill.helpText, data.help)
+        const spy = createTemporaryObject(spyComp, testCase, { target: pill })
+        waitForRendering(pill)
+        mouseClick(pill)
+        compare(spy.count, data.runs ? 1 : 0)
     }
 
-    // What is under way comes first, then a failure, as App Manager shows
-    // them; with nothing to do, or nothing for this platform, there is
-    // nothing to say of what blocks the version.
-    function test_what_is_under_way_or_failed_comes_first() {
-        const removing = make(row({ blockedBy: deliveryTooOld, installStage: T.InstallStage.UninstallQueued }))
-        compare(removing.contentItem.text, "Uninstall queued")
-        compare(removing.helpText, "")
-        const installing = make(row({ blockedBy: deliveryTooOld, installStatus: PackageManagerUi.Installing,
-                                      queued: true }))
-        compare(installing.contentItem.text, "Queued")
-        verify(!installing.runnable)
-        const failed = make(row({ blockedBy: deliveryTooOld, installStatus: PackageManagerUi.Failed,
-                                  rowAction: PackageManagerUi.Retry, errorMessage: "download failed" }))
-        compare(failed.contentItem.text, "Retry")
-        compare(failed.helpText, "download failed")
-        const current = make(row({ blockedBy: deliveryTooOld, installStatus: PackageManagerUi.Installed,
-                                   rowAction: PackageManagerUi.NoOp, installedVersion: "0.4.0" }))
-        compare(current.contentItem.text, "Installed")
-        compare(current.helpText, "v0.4.0 installed")
-        const elsewhere = make(row({ blockedBy: deliveryTooOld, installedVersion: "",
-                                     installStatus: PackageManagerUi.NotInstalled,
-                                     rowAction: PackageManagerUi.NotAvailable,
-                                     notAvailableReason: PackageManagerUi.PlatformMismatch }))
-        compare(elsewhere.contentItem.text, "Not available")
-        compare(elsewhere.helpText, "Not available for this platform.")
+    // The stages of an install, which no backend sends yet. The bytes are texts, as a uint64 comes.
+    function test_an_install_under_way_data() {
+        const stage = Types.InstallStage
+        return [
+            { tag: "queued", fields: { installStage: stage.Queued }, text: "Queued" },
+            { tag: "finding peers", fields: { installStage: stage.Downloading, downloadTransport: "logos" }, text: "Finding peers…" },
+            { tag: "downloading", text: "1.0 / 4.0 MB",
+              fields: { installStage: stage.Downloading, downloadTransport: "http", downloadReceived: "1048576", downloadTotal: "4194304" } },
+            { tag: "installing", text: "Installing…",
+              fields: { installStage: stage.Installing, downloadTransport: "http", downloadReceived: "4194304", downloadTotal: "4194304" } }
+        ]
+    }
+
+    function test_an_install_under_way(data) {
+        const pill = make(Rows.pkg("chat", Object.assign({ installStatus: Types.InstallStatus.Installing,
+                                                           rowAction: Types.RowAction.NoOp }, data.fields)))
+        compare(pill.contentItem.text, data.text)
+        verify(!pill.runnable)
+    }
+
+    function test_an_uninstall_under_way() {
+        const pill = make(Rows.installed("chat", { installStage: Types.InstallStage.UninstallQueued }))
+        compare(pill.contentItem.text, "Uninstall queued")
+        compare(pill.helpText, "")
+        verify(!pill.runnable)
     }
 }

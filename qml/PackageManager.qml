@@ -16,6 +16,9 @@ Rectangle {
     id: root
 
 
+    // `Backend` of `Logos.View 1.0`, or a test's.
+    property alias backend: store.backend
+
     BackendStore {
         id: store
     }
@@ -197,9 +200,9 @@ Rectangle {
                     onUninstallRequested: store.uninstallSelected()
                 }
 
-                // Right container — wraps the package table's own header (bulk
-                // actions + release picker), the install-state tabs, the table
-                // itself, and the paginator.
+                // Right container — wraps the package table's own header (the
+                // install-state tabs and the toolbar), the table itself, and the
+                // paginator.
                 content: Rectangle {
                     color: Theme.palette.surfaceRaised
                     radius: Theme.spacing.radiusXlarge
@@ -219,16 +222,6 @@ Rectangle {
                             Layout.minimumWidth: 0
 
                             isLoading: store.isLoading
-                            // Bulk action surface (Run Actions button + the
-                            // post-confirm popup) is intentionally hidden —
-                            // per-row ActionPill is the single way to act.
-                            // Backend still publishes runnableActionCount /
-                            // actionSummary / actionPlanItems for any
-                            // future re-introduction, but no QML reads them
-                            // today. See the RunActionsConfirm comment block
-                            // at the bottom for the rest of the rationale.
-                            runnableActionCount: 0
-                            actionSummary: ({})
                             stateIndex: store.installStateFilter
                             showUnavailable: store.showUnavailable
                             onShowUnavailableRequested: function(show) { store.setShowUnavailable(show) }
@@ -261,17 +254,18 @@ Rectangle {
                             ]
                         }
 
-                        // Empty state — only when no repositories are configured
-                        // AND there are no local-only installed packages to fall
-                        // back on. Any local rows keep the list rendered.
+                        // Empty state — only when no catalogue has anything AND
+                        // nothing is installed. Not what a search leaves empty.
                         Item {
+                            id: noPackages
                             objectName: "pmui.noRepositoriesView"
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            visible: store.repositoryCount === 0
+                            visible: store.loaded
+                                     && store.repositoryCount === 0
+                                     && store.availableHereCount === 0
                                      && store.totalCount === 0
                                      && !store.isLoading
-                                     && !store.loadFailed
 
                             ColumnLayout {
                                 anchors.centerIn: parent
@@ -353,13 +347,9 @@ Rectangle {
                             objectName: "pmui.packageList"
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            visible: !nothingForThisHost.visible
-                                     && (store.repositoryCount > 0
-                                         || store.totalCount > 0
-                                         || store.isLoading)
+                            visible: !nothingForThisHost.visible && !noPackages.visible && !store.loadFailed
 
                             packagesModel: store.packagesModel
-                            repositoryLabels: store.repositoryLabels
                             hostVariant: store.hostVariant
                             sortRole: store.sortRole
                             sortOrder: store.sortOrder
@@ -375,7 +365,6 @@ Rectangle {
                             // signal per action type — store.runRowAction
                             // switches to the matching backend slot.
                             onActionRequested: function(i, action) { store.runRowAction(i, action) }
-                            onVersionChanged: function(i, vi) { store.setRowVersion(i, vi) }
                             onSortRequested: function(role, order) {
                                 store.setSortRole(role)
                                 store.setSortOrder(order)
@@ -428,20 +417,6 @@ Rectangle {
             running: parent.visible
         }
     }
-
-    // ── Run Actions confirm popup ────────────── (currently unwired)
-    //
-    // The bulk-action surface (checkbox column + "Run Actions (N)"
-    // header button + this confirm popup) is disabled. Per-row
-    // ActionPill is the single way to act on a package right now.
-    // The plan's summary (actionSummary, actionPlanItems) is still
-    // published, but runSelectedActions is a stub: bulk needs one host
-    // confirmation for the whole batch before it can come back.
-    //
-    // RunActionsConfirm {
-    //     id: runActionsConfirm
-    //     onConfirmed: store.runSelectedActions()
-    // }
 
     // Provider side of `packages.show` / `packages.install`, which intents_module
     // delivers to the backend. The waiter lives in Panels — this is just the

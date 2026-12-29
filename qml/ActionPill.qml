@@ -8,6 +8,7 @@ import "Types.js" as PackageManagerUi
 
 import "Availability.js" as Availability
 import "Downloads.js" as Downloads
+import "PackageRows.js" as PackageRows
 import "Stages.js" as Stages
 
 // Per-row primary-action pill. Replaces the read-only StatusBadge: this
@@ -24,10 +25,8 @@ import "Stages.js" as Stages
 //     The transient state isn't a RowAction value.
 //   * `rowAction === NotAvailable` → not clickable, tooltip carries the
 //     specific notAvailableReason.
-//   * the selected version can't be planned (`blockedBy`: a package it needs
-//     can't be had) → names the action it can't take ("Can't upgrade"), not
-//     clickable, tooltip says why (basecamp#595). A failure comes first: its
-//     Retry and error, as App Manager shows them.
+//   * a request about it is with Basecamp → "Waiting for Basecamp", not
+//     clickable, until the package is there or gone.
 //   * an uninstall approved (`installStage` UninstallQueued, then
 //     Uninstalling) → the pill names it and isn't clickable.
 //
@@ -44,7 +43,7 @@ Control {
     objectName: "pmui.ActionPill"
 
     required property var modelData
-    // This host's variant: a dev build's words differ (Installer/Availability.js).
+    // This host's variant: a dev build's words differ (Availability.js).
     property string hostVariant: ""
 
     signal actionRequested(int rowAction)
@@ -53,28 +52,22 @@ Control {
                                              : PackageManagerUi.NoOp
     readonly property int installStatus: modelData ? (modelData.installStatus | 0) : 0
     readonly property bool installing: installStatus === PackageManagerUi.Installing
-    // A request this backend raised, not answered yet (`request_state` 1).
-    readonly property bool waiting: !!modelData && (modelData.requestState | 0) === 1
+    readonly property bool waiting: PackageRows.waiting(modelData)
     // [Owner 2026-12-10] Upgrades, downgrades and reinstalls come in a later release.
     readonly property bool later: action === PackageManagerUi.Upgrade
                                   || action === PackageManagerUi.Downgrade
                                   || action === PackageManagerUi.Reinstall
-    // Waiting behind another install: nothing of its own has started.
-    readonly property bool queued: installing && !!modelData && modelData.queued === true
-    // An uninstall approved, waiting its turn or being removed.
     readonly property int stage: modelData ? (modelData.installStage | 0) : 0
+    // Waiting behind another install: nothing of its own has started.
+    readonly property bool queued: installing && stage === PackageManagerUi.InstallStage.Queued
+    // An uninstall approved, waiting its turn or being removed.
     readonly property bool removing: !installing && Stages.removing(stage)
-    // What keeps the selected version from being planned.
-    readonly property var blockedBy: modelData && modelData.blockedBy ? Array.from(modelData.blockedBy) : []
-    readonly property bool blocked: !installing && !removing && blockedBy.length > 0
-                                    && action !== PackageManagerUi.NoOp
-                                    && action !== PackageManagerUi.NotAvailable
-                                    && action !== PackageManagerUi.Retry
-    readonly property bool runnable: !installing && !removing && !blocked && !waiting && !later
+    readonly property bool runnable: !installing && !removing && !waiting && !later
                                       && action !== PackageManagerUi.NoOp
                                       && action !== PackageManagerUi.NotAvailable
-    readonly property real downloadReceived: modelData ? (modelData.downloadReceived || 0) : 0
-    readonly property real downloadTotal: modelData ? (modelData.downloadTotal || 0) : 0
+    // Texts: the view host hands on a uint64 as one.
+    readonly property real downloadReceived: modelData ? (Number(modelData.downloadReceived) || 0) : 0
+    readonly property real downloadTotal: modelData ? (Number(modelData.downloadTotal) || 0) : 0
     readonly property bool downloadDone: downloadTotal > 0
                                          && downloadReceived >= downloadTotal
     readonly property bool showProgress: installing
@@ -93,7 +86,7 @@ Control {
     // clicking would change, or why it can't run. None while it is removed:
     // the version it would move to isn't coming.
     readonly property string helpText: removing ? ""
-                                     : waiting ? qsTr("Waiting for your approval in Basecamp.")
+                                     : waiting ? qsTr("Basecamp asks you first, then does it.")
                                      : later ? qsTr("Upgrades come in a later release.")
                                      : d.tooltipText(modelData, action)
 
@@ -108,11 +101,9 @@ Control {
                                              received: root.downloadReceived,
                                              total: root.downloadTotal })
             if (root.waiting)
-                return qsTr("Waiting for approval")
+                return Stages.waitingWord()
             if (root.removing)
                 return Stages.stageWord(root.stage)
-            if (root.blocked)
-                return Stages.blockedWord(a)
             // Verb only. The version it would install is one hover away in
             // the tooltip, and the Installed / Available columns carry the
             // pair inline — putting it on the pill too was a third copy.
@@ -142,8 +133,6 @@ Control {
             if (!r) return ""
             if (a === PackageManagerUi.NotAvailable)
                 return Availability.notAvailableText(r.notAvailableReason | 0, root.hostVariant)
-            if (root.blocked)
-                return Availability.blockedText(root.blockedBy)
             const transition = Stages.transitionText(r.installedVersion, r.version)
             if (a === PackageManagerUi.Retry)
                 return r.errorMessage || transition

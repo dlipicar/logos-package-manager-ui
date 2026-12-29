@@ -8,7 +8,6 @@ import "Types.js" as PackageManagerUi
 
 
 import "PackageRows.js" as PackageRows
-import "Availability.js" as Availability
 import "Downloads.js" as Downloads
 import "Stages.js" as Stages
 
@@ -19,10 +18,20 @@ LogosTable {
     property var packagesModel
     property string hostVariant: ""
 
-    // sourceKey → display label, from the backend PROP of the same name.
-    // Sections group on the repo URL, which is unique but unreadable;
-    // this maps it back to something human for the header.
-    property var repositoryLabels: ({})
+    // sourceKey → the name that its rows give it (`repositoryLabel`). Sections
+    // group on the key, which is unique but unreadable; the header shows the
+    // name.
+    readonly property var sectionLabels: {
+        const model = root.packagesModel
+        const labels = {}
+        if (!model) return labels
+        d.changes   // the rows changed: read them again
+        for (let i = 0; i < model.count; ++i) {
+            const r = model.get(i)
+            if (r && r.sourceKey) labels[r.sourceKey] = r.repositoryLabel
+        }
+        return labels
+    }
 
     signal detailsRequested(int index)
     signal selectionToggled(int index, bool checked)
@@ -36,17 +45,12 @@ LogosTable {
     // value (Install / Upgrade / Downgrade / Reinstall / Retry). Parent
     // routes via `BackendStore.runRowAction(index, action)`.
     signal actionRequested(int index, int action)
-    // Per-row Version dropdown — emitted when the user picks a different
-    // version from the cell ComboBox. Parent wires this to
-    // backend.setRowVersion.
-    signal versionChanged(int index, int versionIndex)
 
     model: root.packagesModel
-    // Bulk-action surface (checkbox column + Run Actions button) is
-    // intentionally off — per-row ActionPill is the single act path.
-    // LogosTable.None drops the auto-prepended checkbox column
-    // entirely; emitDiff / rowSelectable / selectionToggled below are
-    // kept compiled but never fire as long as selectionMode stays None.
+    // Per-row ActionPill is the single act path: LogosTable.None drops the
+    // auto-prepended checkbox column entirely; emitDiff / rowSelectable /
+    // selectionToggled below are kept compiled but never fire as long as
+    // selectionMode stays None.
     selectionMode: LogosTable.None
 
     onRowClicked: function(idx, row) { root.detailsRequested(idx) }
@@ -59,8 +63,15 @@ LogosTable {
     rowsOpen: true
     cardDelegate: packageCardComponent
 
+    Connections {
+        target: root.packagesModel
+        ignoreUnknownSignals: true
+        function onRevisionChanged() { d.changes += 1 }
+    }
+
     QtObject {
         id: d
+        property int changes: 0
         property var previousSelection: []
         // Cached role int for "rowAction"; populated lazily on the
         // first query since the model isn't bound yet at component
@@ -147,13 +158,13 @@ LogosTable {
         function facts(r) {
             if (!r) return ""
             const out = []
-            if (r.type) out.push(String(r.type))
+            if (r.packageType) out.push(r.packageType)
             // What is installed, with nothing picked to change it to.
             if (r.installedVersion) out.push(Stages.transitionText(r.installedVersion, ""))
             else if (r.version) out.push("v" + r.version)
-            const size = formatSize(r.size)
+            const size = formatSize(r.sizeBytes)
             if (size !== "—") out.push(size)
-            const date = formatDate(r.dateUpdated)
+            const date = formatDate(r.releaseDate)
             if (date !== "—") out.push(date)
             return out.join(" · ")
         }
@@ -171,6 +182,7 @@ LogosTable {
             sortable: true
             cellDelegate: packageNameCellComponent
         },
+        // Sortable is what the backend sorts by (BackendStore.sortRoles).
         // Source-by-row column intentionally absent — the row delegate
         // draws a section header for each source group (Logos Official
         // first, then user repos alphabetically) so we don't repeat
@@ -178,10 +190,9 @@ LogosTable {
         LogosTableColumn {
             title: qsTr("Type")
             priority: 3
-            role: "type"
+            role: "packageType"
             minWidth: 80
             preferredWidth: 90
-            sortable: true
         },
         LogosTableColumn {
             title: qsTr("Installed")
@@ -189,7 +200,6 @@ LogosTable {
             role: "installedVersion"
             minWidth: 80
             preferredWidth: 90
-            sortable: true
             cellDelegate: installedVersionCellComponent
         },
         LogosTableColumn {
@@ -202,28 +212,22 @@ LogosTable {
             cellDelegate: downloadSourceCellComponent
         },
         LogosTableColumn {
-            // Per-row Version dropdown. Populated from
-            // rowItem.availableVersions (date-sorted, newest first); the
-            // currently selected entry mirrors into the row's `version` so
-            // status/details bindings reflect the pick.
+            // The version its row has selected: the newest, until another is
+            // picked in the details, which have the others.
             title: qsTr("Available")
             role: "version"
-            // Holds a combo wide enough for "1.0.10" plus the chevron; a
-            // longer version reads in the dropdown, which sizes to its entries.
-            // At its least, once columns drop out around it, it still shows one.
             minWidth: 130
             preferredWidth: 130
             cellDelegate: versionCellComponent
         },
-        // Size and Released describe the version SELECTED in Available —
-        // setRowVersion mirrors the pick's `size` and `releasedAt` onto the
-        // row, so both change when the dropdown moves. They sit to the right
+        // Size and Released describe the version in Available: both change
+        // when another is picked. They sit to the right
         // of Available for that reason: to the left of Installed they read as
         // facts about what's on disk, which they are not.
         LogosTableColumn {
             title: qsTr("Size")
             priority: 5
-            role: "size"
+            role: "sizeBytes"
             minWidth: 80
             preferredWidth: 90
             sortable: true
@@ -234,17 +238,15 @@ LogosTable {
             // of the selected version, not when this install was last touched.
             title: qsTr("Released")
             priority: 6
-            role: "dateUpdated"
+            role: "releaseDate"
             minWidth: 100
             preferredWidth: 110
-            sortable: true
             cellDelegate: dateCellComponent
         },
         LogosTableColumn {
-            // Per-row primary action — resolved against the user's
-            // SELECTED dropdown version, not the catalog newest. Drops
-            // the static Status badge that used to lie when the user
-            // moved the dropdown. The cell itself IS the click target.
+            // Per-row primary action — resolved against the version in
+            // Available, not the catalog newest. The cell itself IS the
+            // click target.
             title: qsTr("Action")
             role: "rowAction"
             minWidth: 130
@@ -307,157 +309,56 @@ LogosTable {
         Item {
             id: sourceCell
             objectName: "pmui.sourceCell." + (rowItem ? rowItem.name : "")
-            readonly property int downloaded: rowItem ? rowItem.downloadSource
-                                                      : PackageManagerUi.NoSource
-
-            // While installing: the source the bytes come from now. Before
-            // the first sample, the one the downloader tries first: Logos
-            // Storage when the release is there and allowed, else GitHub.
-            // -1 when not installing.
-            function liveSource() {
-                if (!rowItem || rowItem.installStatus !== PackageManagerUi.Installing) {
-                    return -1
-                }
-
-                switch (rowItem.downloadTransport) {
-                case "logos": return PackageManagerUi.Storage
-                case "http":  return PackageManagerUi.GitHub
-                case "":
-                case undefined:
-                    break
-                default:
-                    // A source this column has no icon for: no guess either.
-                    return -1
-                }
-
-                const picked = rowItem.availableVersions
-                    ? rowItem.availableVersions[rowItem.selectedVersionIndex] : null
-                const sources = picked && picked.sources ? picked.sources : []
-                if (sources.indexOf(PackageManagerUi.Storage) >= 0) return PackageManagerUi.Storage
-                if (sources.indexOf(PackageManagerUi.GitHub) >= 0)  return PackageManagerUi.GitHub
-                return -1
-            }
-
-            // liveSource() is the one it will try, not one it is using yet.
-            function liveSourceIsPredicted() {
-                return liveSource() >= 0 && !rowItem.downloadTransport
-            }
-
-            // The dropdown shows the copy on disk: only its source is shown.
-            function showsInstalledCopy() {
-                if (downloaded === PackageManagerUi.Builtin) {
-                    return true
-                }
-
-                if (downloaded === PackageManagerUi.NoSource) {
-                    return false
-                }
-
-                return rowItem.version === rowItem.installedVersion
-                    && rowItem.hash === rowItem.installedHash
-            }
-
-            function shownSources() {
-                if (!rowItem) {
-                    return []
-                }
-
-                if (liveSource() >= 0) {
-                    return [liveSource()]
-                }
-
-                // Downloading from a source with no icon here: show nothing
-                // rather than sources it is not using.
-                if (rowItem.installStatus === PackageManagerUi.Installing
-                        && rowItem.downloadTransport) {
-                    return []
-                }
-
-                if (showsInstalledCopy()) {
-                    return [downloaded]
-                }
-
-                const picked = rowItem.availableVersions[rowItem.selectedVersionIndex]
-
-                if (picked) {
-                    return picked.sources
-                }
-
-                return []
-            }
-
-            function sourceName(source) {
+            // Where the bytes come from while they come; else where the installed
+            // copy came from, or where the release is.
+            readonly property bool downloading: !!rowItem && !!rowItem.downloadTransport
+                                                && rowItem.installStatus === PackageManagerUi.Installing
+            readonly property int source: !rowItem ? PackageManagerUi.NoSource
+                                        : !downloading ? rowItem.downloadSource
+                                        : rowItem.downloadTransport === "logos" ? PackageManagerUi.Storage
+                                        : rowItem.downloadTransport === "http" ? PackageManagerUi.GitHub
+                                        // One this column has no icon for: no guess either.
+                                        : PackageManagerUi.NoSource
+            readonly property string sourceName: {
                 switch (source) {
                 case PackageManagerUi.Storage:   return qsTr("Storage")
                 case PackageManagerUi.GitHub:    return qsTr("GitHub")
                 case PackageManagerUi.LocalFile: return qsTr("Local file")
-                default:                         return qsTr("Built-in")
+                case PackageManagerUi.Builtin:   return qsTr("Built-in")
                 }
+                return ""
             }
 
-            function sourceNames() {
-                return Availability.listed(shownSources().map(source => sourceName(source)))
-            }
-
-            Row {
+            Item {
+                objectName: "pmui.sourceIcon"
                 anchors.centerIn: parent
-                spacing: Theme.spacing.small
-                Repeater {
-                    objectName: "pmui.sourceIcons." + (rowItem ? rowItem.name : "")
-                    model: sourceCell.shownSources()
-                    Item {
-                        id: sourceMark
-                        readonly property int origin: modelData
-                        // install.svg draws inside a 20px box with a margin.
-                        readonly property int size: origin === PackageManagerUi.LocalFile ? 20 : 16
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: size
-                        height: size
-                        readonly property bool predicted: sourceCell.liveSourceIsPredicted()
-                        property real pulse: 1
-                        opacity: (sourceCell.liveSource() >= 0 || sourceCell.showsInstalledCopy() ? 1 : 0.35)
-                                 * pulse
-                        SequentialAnimation {
-                            running: sourceMark.predicted
-                            loops: Animation.Infinite
-                            NumberAnimation {
-                                target: sourceMark; property: "pulse"
-                                to: 0.3; duration: 600; easing.type: Easing.InOutQuad
-                            }
-                            NumberAnimation {
-                                target: sourceMark; property: "pulse"
-                                to: 1; duration: 600; easing.type: Easing.InOutQuad
-                            }
-                            onRunningChanged: if (!running) sourceMark.pulse = 1
-                        }
-                        // The Storage logo keeps its gradient: LogosIcon would flatten it.
-                        Image {
-                            anchors.fill: parent
-                            visible: parent.origin === PackageManagerUi.Storage
-                            sourceSize: Qt.size(parent.size, parent.size)
-                            source: visible ? LogosIcons.logosStorage : ""
-                        }
-                        LogosIcon {
-                            anchors.fill: parent
-                            visible: parent.origin !== PackageManagerUi.Storage
-                            color: Theme.palette.textSecondary
-                            source: parent.origin === PackageManagerUi.GitHub  ? LogosIcons.github
-                                  : parent.origin === PackageManagerUi.LocalFile ? LogosIcons.install
-                                  : Qt.resolvedUrl("builtin-cube.svg")
-                        }
-                        HoverHandler { id: sourceHover }
-                        LogosToolTip {
-                            text: sourceCell.liveSourceIsPredicted()
-                                  ? qsTr("Will try %1 first").arg(sourceCell.sourceName(sourceMark.origin))
-                                  : sourceCell.liveSource() >= 0
-                                  ? qsTr("Downloading from %1").arg(sourceCell.sourceName(sourceMark.origin))
-                                  : sourceCell.showsInstalledCopy()
-                                  ? sourceCell.sourceName(sourceMark.origin)
-                                  : qsTr("Download possible over %1").arg(sourceCell.sourceNames())
-                            placement: LogosToolTip.Top
-                            visible: sourceHover.hovered
-                        }
-                    }
+                visible: sourceCell.source !== PackageManagerUi.NoSource
+                // install.svg draws inside a 20px box with a margin.
+                width: sourceCell.source === PackageManagerUi.LocalFile ? 20 : 16
+                height: width
+                opacity: sourceCell.downloading || (rowItem && rowItem.installed) ? 1 : 0.35
+
+                // The Storage logo keeps its gradient: LogosIcon would flatten it.
+                Image {
+                    anchors.fill: parent
+                    visible: sourceCell.source === PackageManagerUi.Storage
+                    sourceSize: Qt.size(parent.width, parent.height)
+                    source: visible ? LogosIcons.logosStorage : ""
+                }
+                LogosIcon {
+                    anchors.fill: parent
+                    visible: sourceCell.source !== PackageManagerUi.Storage
+                    color: Theme.palette.textSecondary
+                    source: sourceCell.source === PackageManagerUi.GitHub    ? LogosIcons.github
+                          : sourceCell.source === PackageManagerUi.LocalFile ? LogosIcons.install
+                          : Qt.resolvedUrl("builtin-cube.svg")
+                }
+                HoverHandler { id: sourceHover }
+                LogosToolTip {
+                    text: sourceCell.downloading ? qsTr("Downloading from %1").arg(sourceCell.sourceName)
+                                                 : sourceCell.sourceName
+                    placement: LogosToolTip.Top
+                    visible: sourceHover.hovered
                 }
             }
         }
@@ -467,7 +368,7 @@ LogosTable {
         id: sizeCellComponent
         LogosText {
             anchors.fill: parent
-            text: rowItem ? d.formatSize(rowItem.size) : ""
+            text: rowItem ? d.formatSize(rowItem.sizeBytes) : ""
             color: Theme.palette.text
             font.pixelSize: Theme.typography.primaryText
             horizontalAlignment: (columnDef.alignment & Qt.AlignHCenter) ? Text.AlignHCenter
@@ -497,7 +398,7 @@ LogosTable {
         id: dateCellComponent
         LogosText {
             anchors.fill: parent
-            text: rowItem ? d.formatDate(rowItem.dateUpdated) : ""
+            text: rowItem ? d.formatDate(rowItem.releaseDate) : ""
             color: Theme.palette.text
             font.pixelSize: Theme.typography.primaryText
             horizontalAlignment: (columnDef.alignment & Qt.AlignHCenter) ? Text.AlignHCenter
@@ -578,7 +479,7 @@ LogosTable {
 
             required property string section
             readonly property string label:
-                root.repositoryLabels[section] || qsTr("(unresolved repository)")
+                root.sectionLabels[section] || section
 
             width: ListView.view ? ListView.view.width : 0
             height: 32
@@ -609,51 +510,23 @@ LogosTable {
 
     Component {
         id: versionCellComponent
-        Item {
-            VersionPicker {
-                id: versionPicker
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.leftMargin: 6
-                anchors.rightMargin: 6
-                height: Math.min(parent.height - Theme.spacing.small, Theme.size.controlSmall)
-                visible: versions.length > 0
-                row: rowItem
-                onVersionPicked: function(versionIndex) {
-                    root.versionChanged(rowIndex, versionIndex)
-                }
-            }
-
-            // Fallback plain text when no usable versions[] (legacy
-            // rows, pre-fetch state, or index entries without manifest
-            // contents). Shows the row's VersionRole — set to the
-            // current selection's version by setRowVersion, or to the
-            // catalog row's `version` field otherwise — so the column
-            // is never an empty "..." dropdown.
-            LogosText {
-                anchors.fill: parent
-                anchors.margins: Theme.spacing.small
-                visible: versionPicker.versions.length === 0
-                text: {
-                    if (!rowItem) return ""
-                    const v = rowItem.version
-                    return (v && String(v).length > 0) ? String(v) : "—"
-                }
-                color: Theme.palette.textMuted
-                font.pixelSize: Theme.typography.secondaryText
-                verticalAlignment: Text.AlignVCenter
-                elide: Text.ElideRight
-            }
+        LogosText {
+            objectName: "pmui.versionCell"
+            anchors.fill: parent
+            anchors.margins: Theme.spacing.small
+            text: rowItem && rowItem.version ? rowItem.version : "—"
+            color: Theme.palette.textMuted
+            font.pixelSize: Theme.typography.secondaryText
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
         }
     }
 
     Component {
-        // Per-row Uninstall trash icon. Only visible when canUninstall
-        // (user-installed, not embedded, in an Installed/Upgrade/
-        // Downgrade/DifferentHash state) — for everything else the
-        // cell renders blank, keeping the row visually unambiguous
-        // about whether the action is reachable.
+        // Per-row Uninstall trash icon. Only visible where the backend says
+        // the package can go; for everything else the cell renders blank,
+        // keeping the row visually unambiguous about whether the action is
+        // reachable.
         id: uninstallButtonComponent
         Item {
             objectName: "pmui.rowUninstall"
