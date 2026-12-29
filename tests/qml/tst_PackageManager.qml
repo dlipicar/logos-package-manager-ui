@@ -2,6 +2,7 @@ import QtQuick
 import QtTest
 
 import Logos.Theme
+import Logos.View 1.0
 
 import "../../qml"
 import "../../qml/Types.js" as PackageManagerUi
@@ -38,6 +39,7 @@ TestCase {
     function cleanup() {
         // A test that hid the window and failed before showing it again.
         if (!testCase.Window.window.visible) testCase.Window.window.show()
+        Host.active = true
         Theme.viewWidth = 0
         backend.destroy()
         backend = null
@@ -328,8 +330,7 @@ TestCase {
     }
 
     // Left for another section or app, it starts afresh: the details closed
-    // and the search empty. Hiding stands in for leaving: Basecamp hides the
-    // view of a section it leaves.
+    // and the search empty.
     function test_leaving_closes_the_details_and_clears_the_search() {
         const view = makeView(1280)
         openDetails(view, "waku_module")
@@ -337,16 +338,25 @@ TestCase {
         verify(panel.panelOpen)
         find(view, "pmui.header").openSearch("waku")
         compare(backend.searchText, "waku")
-        const win = view.Window.window
-        win.hide()
-        tryVerify(() => !view.shown)
+        Host.active = false
         compare(panel.panelOpen, false)
         verify(!view.detailOpen, "closing clears the pick")
         compare(backend.searchText, "")
-        win.show()
-        tryVerify(() => view.shown)
+        Host.active = true
         waitForRendering(view)
         compare(panel.panelOpen, false)
+    }
+
+    // On Linux the view has a process of its own, and there a window that is never shown. The host's word is what counts.
+    function test_leaving_is_the_hosts_word_and_not_the_windows() {
+        const view = makeView(1280)
+        const win = view.Window.window
+        win.hide()
+        find(view, "pmui.header").openSearch("waku")
+        compare(backend.searchText, "waku")
+        Host.active = false
+        compare(backend.searchText, "", "left")
+        win.show()
     }
 
     // Beside cards (a tablet with details open) they are a card you close.

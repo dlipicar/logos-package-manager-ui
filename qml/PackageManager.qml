@@ -29,9 +29,11 @@ Rectangle {
     readonly property bool detailOpen: !!store.selectedPackageDetails
                                        && !!store.selectedPackageDetails.name
 
-    // Shown, or hidden behind another section or app. Left, it starts afresh
-    // next time: the details closed and the search empty.
-    readonly property bool shown: Host.active && Window.visibility !== Window.Hidden
+    // In front, or left for another section or app. That is the host's word
+    // alone: a view in a process of its own draws into a window that is never
+    // shown. Left, it starts afresh next time: the details closed and the
+    // search empty.
+    readonly property bool shown: Host.active
     onShownChanged: {
         if (shown) return
         detailsPanel.panelOpen = false
