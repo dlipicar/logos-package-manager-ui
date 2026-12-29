@@ -31,6 +31,8 @@ std::string truncate(std::string_view sv, std::size_t max_len) {
 constexpr std::string_view kCatalogNotReady = "catalog not available yet";
 constexpr std::string_view kNoConsent = "no intents_module route: requests cannot be asked";
 constexpr std::string_view kManageRepositoriesIntent = "basecamp.repositories.manage";
+constexpr std::string_view kOwnStoreBinding = "local";  // what `package_manager.storage` calls this machine's own store
+constexpr std::string_view kNoCatalogueSource = "installed";
 
 // Consent never fails open: with no intents client, nothing is requested.
 std::optional<std::string> notConnected(const IPackageManagerClient* pm, const IIntentsClient* intents) {
@@ -299,14 +301,19 @@ void PackageManagerUiBackend::loadSnapshot(const std::vector<CatalogEntryRecord>
     out.installed_version = truncate(row.installed_version, 128);
     out.manifest_digest = truncate(row.manifest_digest, 128);
     out.repository_url = truncate(row.repository_url, 512);
-    if (auto it = repo_labels_.find(row.repository_url); it != repo_labels_.end()) {
+    if (row.is_local_only) {
+        out.repository_label = "Installed, not in a catalogue";
+    } else if (auto it = repo_labels_.find(row.repository_url); it != repo_labels_.end()) {
         out.repository_label = truncate(it->second, 128);
-    } else if (!row.repository_name.empty()) {
+    } else if (!row.repository_name.empty() && row.repository_name != kOwnStoreBinding) {
         out.repository_label = truncate(row.repository_name, 128);
     } else {
-        out.repository_label = localRepositoryLabel();
+        // As Basecamp's settings call it: a catalogue whose files are in this machine's own store.
+        out.repository_label = "Offline catalogue";
     }
-    out.source_key = truncate(row.source_key.empty() ? "local" : row.source_key, 512);
+    // The view makes a section of each source.
+    out.source_key = row.is_local_only ? std::string(kNoCatalogueSource)
+                                       : truncate(row.source_key.empty() ? kOwnStoreBinding : row.source_key, 512);
     out.install_status = toUInt(row.install_status);
     out.install_stage = toUInt(row.install_stage);
     out.row_action = toUInt(row.row_action);
@@ -365,10 +372,16 @@ void PackageManagerUiBackend::rebuildAndPublish() {
     fc.source_order = sourceOrder(catalog_.repositories());
     fc.sort_role = sort_role_;
     fc.sort_direction = (sort_order_ == 1) ? SortDirection::Descending : SortDirection::Ascending;
-    fc.page_size = page_size_;
-    fc.current_page = current_page_;
 
-    const FilterResult res = filterAndSortPackages(catalog_.rows(), fc);
+    // What is in no catalogue is the last section, and only then is the list cut into pages.
+    FilterResult res = filterAndSortPackages(catalog_.rows(), fc);
+    std::stable_partition(res.rows.begin(), res.rows.end(), [](const PackageRowData& r) { return !r.is_local_only; });
+    if (page_size_ > 0) {
+        const std::size_t begin = std::min<std::size_t>(res.rows.size(), (std::max<std::size_t>(1, current_page_) - 1) * page_size_);
+        const std::size_t count = std::min<std::size_t>(page_size_, res.rows.size() - begin);
+        res.rows = std::vector<PackageRowData>(res.rows.begin() + static_cast<std::ptrdiff_t>(begin),
+                                               res.rows.begin() + static_cast<std::ptrdiff_t>(begin + count));
+    }
     total_packages_ = res.total_matched;
     available_here_ = res.available_here_count;
 

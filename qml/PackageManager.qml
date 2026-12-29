@@ -274,7 +274,7 @@ Rectangle {
 
                                 LogosText {
                                     Layout.alignment: Qt.AlignHCenter
-                                    text: qsTr("No repositories configured")
+                                    text: qsTr("No packages to install yet")
                                     font.pixelSize: Theme.typography.subtitleText
                                     font.weight: Theme.typography.weightMedium
                                     color: Theme.palette.text
@@ -284,7 +284,7 @@ Rectangle {
                                 LogosText {
                                     Layout.alignment: Qt.AlignHCenter
                                     Layout.fillWidth: true
-                                    text: qsTr("Add a package repository to browse and install plugins and modules.")
+                                    text: qsTr("Add the offline catalogue in Basecamp's settings.")
                                     font.pixelSize: Theme.typography.primaryText
                                     color: Theme.palette.textSecondary
                                     horizontalAlignment: Text.AlignHCenter

@@ -585,6 +585,67 @@ void testTheRowThatWasPressed() {
     CHECK(intents.installs.size() == 6);
 }
 
+// The sources, as a person reads them: the offline catalogue by the name that Basecamp's settings give it, a repository by its own, and
+// last what is installed and in no catalogue. On every page of a long list.
+void testSections() {
+    std::cout << "[sections] by where the packages come from...\n";
+    FakePm pm;
+    FakeIntents intents;
+    logos::sdk::Services svc{};
+    logos::sdk::Invocation inv(svc);
+    PackageManagerUiBackend backend(svc, &pm, nullptr, &intents);
+    using Rows = std::vector<std::string>;
+    const auto listed = [&] {
+        Rows out;
+        std::string source;
+        auto snap = backend.packages_snapshot(inv, {});
+        if (snap) for (const auto& r : snap->rows) {
+            if (r.source_key != source) out.push_back("# " + r.repository_label);
+            source = r.source_key;
+            out.push_back(r.name);
+        }
+        return out;
+    };
+
+    InstalledPackageInput chat;
+    chat.name = "chat-ui";
+    chat.version = "0.9.0";
+    chat.install_type = "user";
+    const auto offered = [](std::string storage) {
+        std::vector<CatalogEntryRecord> out;
+        for (const char* name : {"storage-ui", "wallet-ui"}) {
+            out.push_back({.package = name, .version = "2.0.0", .source = {.kind = "lgx", .storage = storage, .object = bytesOf(name)}});
+        }
+        return out;
+    };
+    // By name "chat-ui" is the first, and still it is after the others: its section is the last.
+    backend.loadSnapshot(offered("local"), {chat}, std::nullopt);
+    CHECK((listed() == Rows{"# Offline catalogue", "storage-ui", "wallet-ui", "# Installed, not in a catalogue", "chat-ui"}));
+    CHECK(backend.set_filter(inv, {.page_size = 2}).has_value());
+    CHECK((listed() == Rows{"# Offline catalogue", "storage-ui", "wallet-ui"}));
+    CHECK(backend.set_filter(inv, {.current_page = 2}).has_value());
+    CHECK((listed() == Rows{"# Installed, not in a catalogue", "chat-ui"}));
+    CHECK(backend.set_filter(inv, {.current_page = 9}).has_value());
+    CHECK(listed().empty());
+    auto vs = backend.get_view_state(inv, {});
+    CHECK(vs && vs->total_packages == 3);
+    CHECK(backend.set_filter(inv, {.current_page = 1, .page_size = 50}).has_value());
+
+    // Files elsewhere are not the offline catalogue's.
+    backend.loadSnapshot(offered("https"), {}, std::nullopt);
+    CHECK((listed() == Rows{"# https", "storage-ui", "wallet-ui"}));
+
+    UiCatalogMetadata meta;
+    meta.repositories.push_back({.url = "https://catalog.logos.co/repo.json", .name = "logos", .display_name = "Logos"});
+    UiCatalogMetadataEntry e;
+    e.package = "wallet-ui";
+    e.version = "2.0.0";
+    e.repository_url = "https://catalog.logos.co/repo.json";
+    meta.entries.push_back(e);
+    backend.loadSnapshot(offered("local"), {chat}, meta);
+    CHECK((listed() == Rows{"# Logos", "wallet-ui", "# Offline catalogue", "storage-ui", "# Installed, not in a catalogue", "chat-ui"}));
+}
+
 // [G1048] Where the routes go comes from the configuration, field by field, and from nothing else.
 void testConfiguration() {
     std::cout << "[config] the routes follow the configuration, and no instance name is given as a provider...\n";
@@ -951,6 +1012,7 @@ int main(int argc, char** argv) {
     testRequests();
     testDoneBeforeItsAnswer();
     testTheRowThatWasPressed();
+    testSections();
     testConfiguration();
     if (argc >= 2) {
         testCAbiDlopen(argv[1]);
