@@ -12,22 +12,14 @@ selected version** (Install / Upgrade / Downgrade / Reinstall / Retry /
 Installed / Not available) and pinned to that row's **source repository**,
 so a package name published by two repos can't cross-wire.
 
-### Source vs origin
+### Sections
 
-A catalog can draw packages from other catalogs (`includesUrl` in its
-`logos-repo.json`). Such a row is listed — and sectioned — under the
-repository the **user configured**, because that is the one they added and
-grouping on anything else would render an aggregate catalog as no section at
-all. So `repositoryName` is the shelf a package sits on, not necessarily who
-put it there.
+A package is listed under the catalogue that has it (`source_key`, with `repository_label` for its title): a repository by its name,
+the offline catalogue as "Offline catalogue", and last what is installed and in no catalogue. The list says which version a row has
+selected; its details have the others (`available_versions`) and pick one.
 
-`originRepositoryName` is who put it there, carried per row **and per
-version**: after a merge one package's versions can come from several
-catalogs, so it follows the version picker. The Details panel is the surface
-that says so — `Repository: My Distro (drawn from Team B)` — and it is the
-only one, since the table groups by the configured repository. For a catalog
-that draws from nobody the two are equal by definition, and so they are for
-any row from a downloader predating the field.
+The table sorts by name and by size (`sort_role` "display_name" and "size"). The library does not sort by type, installed version or
+date: asked for one of them it sorts by name, so those columns do not offer it.
 
 ### Built on basecamp-installer-common
 
@@ -46,15 +38,17 @@ JavaScript, the words both apps share: change them there, then run
 
 The backend (`package_manager_ui_backend`) changes nothing on its own and writes nothing to the
 package store. Install and uninstall each raise `confirm_install` / `confirm_uninstall` with
-intents_module and answer the request's handle at once; the row says "Waiting for approval" until
-the person answers in Basecamp. Then `request_settled_event` carries the outcome, which the backend
-pulls with `get_intent_result` and the receipt only it holds. Basecamp carries out an approved
+intents_module and answer the request's handle at once; the row says "Waiting for Basecamp" until
+the package is there, or gone: whether the person has answered yet, the backend is not told. Then
+`request_settled_event` carries the outcome, which the backend pulls with `get_intent_result` and the receipt only it holds. Basecamp carries out an approved
 change; the list follows the Package Manager's `installed_packages_changed_event`, which the backend
 keeps a `watch_installed_packages` call pending for.
 
 - A source is an `lgx` address only (`request_install_from_source`), never a file on this machine.
 - `request_upgrade` asks `confirm_upgrade`, never `update_package`; no view offers it yet: upgrades
   come in a later release.
+- How far an install has come is not shown: the Package Manager tells that only to who asked for the install, which is Basecamp.
+  `install_stage`, `error_message` and the `download_…` fields of a row are in the contract and stay empty.
 - With no intents_module route nothing is asked, and the view says installing is not available:
   consent never fails open.
 
@@ -72,7 +66,7 @@ every 4 s, until intents_module answers about it; while asks get no answer, less
 If intents_module no longer knows a request (a restart, or a result kept too long), the outcome is not
 known: the row says so (`request_state` 7, never "failed") and the list is read again.
 
-The rest of this README still describes the Qt plugin before v2.
+The rest of this README, except for the unit tests and the view tests, still describes the Qt plugin before v2.
 
 ## How to Build
 
@@ -169,31 +163,25 @@ result/
 ### Unit tests
 
 ```bash
-nix build .#checks.<system>.unit-tests -L              # e.g. aarch64-darwin
-nix build .#checks.<system>.shared-installer-words -L
-nix build .#checks.<system>.theme-literals -L
+nix build .#checks.<system>.unit-and-contract-tests -L              # e.g. aarch64-darwin
 ```
 
-`tests/cpp` runs `src/Packages` on the library with fake package modules and
-a fake Basecamp, and checks the sources make no raw module calls.
-`shared-installer-words` checks `src/qml/Installer` is the pinned library's
-JavaScript and that no view writes out a phrase it says (exceptions, with
-reasons, in `tests/shared-words-allow.txt`). `theme-literals` checks the
-views take colours and sizes from the design system's `Theme` (literals no
-token fits, with reasons, in `tests/theme-literals-allow.txt`).
+`tests/cpp` runs the backend on the library with a fake Package Manager and a fake intents_module, then the built module through its
+C ABI.
 
 ### View tests (QML)
 
 ```bash
-nix run .#qml-tests
-LOGOS_DESIGN_SYSTEM=../logos-design-system nix run .#qml-tests   # a local checkout
+nix run .#qml-tests                              # or the check of the same name
 ```
 
-`tests/qml` runs the views headless, from a phone's width to a desktop's, on a
-stand-in for the backend (`tests/qml/stubs`): nothing reaches past the sides,
-and the sidebar, toolbar, table and details adapt as the design system's
-layouts measure. They run on the design system Basecamp's master pins, as the
-views do in it (`LOGOS_BASECAMP` names another Basecamp).
+`tests/qml` runs the views headless, from a phone's width to a desktop's, on a stand-in for the backend (`FakeBackend.qml`) and for
+`Logos.View` (`stand-in/`), on the design system that the flake pins: nothing reaches past the sides, and the sidebar, toolbar, table
+and details adapt as the design system's layouts measure.
+
+The rows, requests and events are made from the contract: after a change of `contracts/package_manager_ui_backend.cddl` run
+`tests/qml/contract.py`. With `--check`, which the tests run first, it names every place where a view reads something that the contract
+does not have.
 
 ### UI integration tests
 
