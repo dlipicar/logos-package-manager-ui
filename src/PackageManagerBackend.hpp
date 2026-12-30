@@ -153,15 +153,17 @@ private:
         std::string version;
 
         // What was asked for is there already: Basecamp has done it, and only its answer is still to be read.
-        bool doneIn(const ::logos::installer::PackageRowData& row) const {
+        bool doneWith(bool installed, const std::string& installed_version) const {
             if (state != RequestState::Waiting) return false;
-            if (kind == ::logos::installer::PendingRequest::Kind::Uninstall) return !row.is_installed;
-            return row.is_installed && row.installed_version == version;
+            if (kind == ::logos::installer::PendingRequest::Kind::Uninstall) return !installed;
+            return installed && installed_version == version;
         }
     };
 
     ::logos::sdk::Result<void> refreshLocked();
     void startWatchLocked();
+    std::optional<::logos::installer::PendingRequest> waitingLocked(::logos::installer::PendingRequest::Kind kind, const std::string& name,
+                                                                    const std::string& version) const;
     void noteRequestLocked(const ::logos::installer::PendingRequest& req);
     void noteRefusedLocked(std::string_view name, std::string_view version, const ::logos::sdk::Failure& why);
     void noteSettledLocked(const ::logos::installer::SettledRequest& settled);

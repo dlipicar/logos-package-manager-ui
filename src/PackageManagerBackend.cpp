@@ -230,6 +230,19 @@ void PackageManagerUiBackend::startWatchLocked() {
     return {};
 }
 
+// The same request, still with the person. The view offers a button until the row says that Basecamp was asked, which waits while the
+// list is being read: a second click in that time is this request, not another sheet.
+std::optional<PendingRequest> PackageManagerUiBackend::waitingLocked(PendingRequest::Kind kind, const std::string& name,
+                                                                       const std::string& version) const {
+    const auto it = row_requests_.find(name);
+    if (it == row_requests_.end() || it->second.state != RequestState::Waiting || it->second.kind != kind
+        || it->second.version != version) return std::nullopt;
+    const auto installed = catalog_.installedByName().find(name);
+    const bool there = installed != catalog_.installedByName().end();
+    if (it->second.doneWith(there, there ? installed->second.version : std::string{})) return std::nullopt;
+    return PendingRequest{kind, it->second.handle, name, version};
+}
+
 void PackageManagerUiBackend::noteRequestLocked(const PendingRequest& req) {
     if (req.package_name.empty()) return;
     row_requests_[req.package_name] = RowRequest{RequestState::Waiting, req.handle, "waiting for approval", req.kind, req.version};
@@ -338,7 +351,7 @@ void PackageManagerUiBackend::loadSnapshot(const std::vector<CatalogEntryRecord>
     out.icon_url = truncate(row.icon_url, 512);
     out.error_message = truncate(row.error_message, 512);
     out.request_state = 0;
-    if (auto it = row_requests_.find(row.name); it != row_requests_.end() && !it->second.doneIn(row)) {
+    if (auto it = row_requests_.find(row.name); it != row_requests_.end() && !it->second.doneWith(row.is_installed, row.installed_version)) {
         out.request_state = static_cast<std::uint32_t>(it->second.state);
         out.request_message = truncate(it->second.message, 512);
     }
@@ -580,7 +593,8 @@ Result<::pm_ui::Request_install_response> PackageManagerUiBackend::request_insta
     if (version.empty()) {
         if (const auto* row = catalog_.findRow(req.package, req.repository_url.value_or(""))) version = row->version;
     }
-    auto asked = requests_.requestInstall(req.package, version);
+    const auto waiting = waitingLocked(PendingRequest::Kind::Install, req.package, version);
+    auto asked = waiting ? Result<PendingRequest>(*waiting) : requests_.requestInstall(req.package, version);
     if (!asked) noteRefusedLocked(req.package, version, asked.error());
     if (!asked) return makeFailureResp<Resp, Fail>(errorCodeOf(asked.error()), messageOf(asked.error(), "install request failed"));
     noteRequestLocked(*asked);
@@ -639,7 +653,8 @@ Result<::pm_ui::Request_upgrade_response> PackageManagerUiBackend::request_upgra
     if (to_version.empty() || to_version == from_version) {
         return makeFailureResp<Resp, Fail>(::pm_ui::Error_code::Invalid_request, "no other version to upgrade to");
     }
-    auto asked = requests_.requestUpgrade(req.package, from_version, to_version);
+    const auto waiting = waitingLocked(PendingRequest::Kind::Upgrade, req.package, to_version);
+    auto asked = waiting ? Result<PendingRequest>(*waiting) : requests_.requestUpgrade(req.package, from_version, to_version);
     if (!asked) noteRefusedLocked(req.package, to_version, asked.error());
     if (!asked) return makeFailureResp<Resp, Fail>(errorCodeOf(asked.error()), messageOf(asked.error(), "upgrade request failed"));
     noteRequestLocked(*asked);
@@ -663,7 +678,8 @@ Result<::pm_ui::Request_uninstall_response> PackageManagerUiBackend::request_uni
     if (it == catalog_.installedByName().end()) {
         return makeFailureResp<Resp, Fail>(::pm_ui::Error_code::Not_found, "package is not installed");
     }
-    auto asked = requests_.requestUninstall(req.package, it->second.version);
+    const auto waiting = waitingLocked(PendingRequest::Kind::Uninstall, req.package, it->second.version);
+    auto asked = waiting ? Result<PendingRequest>(*waiting) : requests_.requestUninstall(req.package, it->second.version);
     if (!asked) return makeFailureResp<Resp, Fail>(errorCodeOf(asked.error()), messageOf(asked.error(), "uninstall request failed"));
     noteRequestLocked(*asked);
     ::pm_ui::Request_uninstall_response_AR_Map_handle_package_version ok;

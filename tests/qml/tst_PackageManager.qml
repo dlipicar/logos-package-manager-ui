@@ -279,6 +279,32 @@ TestCase {
         verify(find(view, "pmui.repositoriesButton").enabled)
     }
 
+    // Nothing to show yet: a spinner over the page. It takes no click, as the page under it can be used.
+    function test_the_first_read_shows_a_spinner() {
+        backend.all = []
+        backend.refilter()
+        const view = makeView(1280)
+        const overlay = find(view, "pmui.loadingOverlay")
+        compare(overlay.visible, false)
+        backend.loading = true
+        compare(overlay.visible, true)
+        mouseClick(find(view, "pmui.repositoriesButton"))
+        compare(backend.called("manageRepositories").length, 1)
+    }
+
+    // The backend reads the list again by itself: once when an install is there, and once more when Basecamp's answer to the request
+    // is. A click in that time was lost, without a word.
+    function test_a_click_while_the_list_is_read_again() {
+        const view = makeView(1280)
+        const list = find(view, "pmui.packageList")
+        const row = list.view.itemAtIndex(backend.shown.findIndex(r => r.name === "waku_module"))
+        verify(row)
+        backend.loading = true
+        verify(!find(view, "pmui.loadingOverlay").visible)
+        mouseClick(find(row, "pmui.rowUninstall"))
+        compare(backend.called("uninstall"), ["uninstall waku_module"])
+    }
+
     // ── Phone ──
 
     // A card per package, grouped by repository; a tap opens its details as

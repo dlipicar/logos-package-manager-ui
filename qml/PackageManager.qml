@@ -404,13 +404,14 @@ Rectangle {
         }
     }
 
+    // While there is no package to show yet. With a list the page stays as it is: the backend reads it again by itself, after every
+    // install and every removal. This never takes a click, as what it would do with one is nothing, without a word.
     Rectangle {
+        objectName: "pmui.loadingOverlay"
         anchors.fill: parent
         color: Theme.colors.getColor(Theme.palette.background, 0.65)
-        visible: store.isLoading
+        visible: store.isLoading && store.totalCount === 0
         z: 1
-
-        MouseArea { anchors.fill: parent }
 
         LogosSpinner {
             anchors.centerIn: parent
