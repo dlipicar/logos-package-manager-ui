@@ -407,7 +407,16 @@ void PackageManagerUiBackend::rebuildAndPublish() {
     if (selected_type_index_ >= available_types_.size()) selected_type_index_ = 0;
 
     runnable_actions_ = computeRunnableActions();
-    publishFilteredRows(packages_, res.rows, [this](const PackageRowData& r) { return toWireRow(r); });
+    std::vector<::pm_ui::Package_row> rows;
+    rows.reserve(res.rows.size());
+    for (const auto& r : res.rows) rows.push_back(toWireRow(r));
+    // The same rows in the same places change where they are. A reset has the view build each of them anew: a press on one that is under
+    // way never becomes a click, and an open menu goes. The list is read again after every install, often without a change.
+    const auto samePlace = [](const ::pm_ui::Package_row& a, const ::pm_ui::Package_row& b) {
+        return a.source_key == b.source_key && a.name == b.name && a.repository_url == b.repository_url;
+    };
+    if (!rows.empty() && std::ranges::equal(packages_.rows(), rows, samePlace)) packages_.update_range(0, std::move(rows));
+    else packages_.reset(std::move(rows));
     publishViewStateDelta();
 }
 

@@ -18,6 +18,7 @@
 #include <future>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -589,6 +590,49 @@ void testTheSecondClick() {
     CHECK(intents.uninstalls.size() == 2);
 }
 
+// What the view is told to do with its rows. One that is only changed keeps its place, and whatever a person is doing to it.
+void testRowsStayWhereTheyAre() {
+    std::cout << "[rows] what is still in its place is changed there...\n";
+    FakePm pm;
+    seedCatalog(pm);
+    FakeIntents intents;
+    std::string told;
+    logos_module_init_input_t instance{};
+    instance.publish_user_data = &told;
+    instance.publish = [](void* told_to, const char* event, const std::uint8_t* data, std::size_t size) -> logos_error_code_t {
+        if (std::string_view(event) != "pm_ui.packages_delta_event") return LOGOS_OK;
+        const auto delta = cbor::decode({data, size});
+        const auto* ops = delta ? delta->find("ops") : nullptr;
+        for (std::size_t i = 0; ops && i < ops->items().size(); ++i)
+            *static_cast<std::string*>(told_to) += std::string(ops->items()[i].find("op")->text_view()) + " ";
+        return LOGOS_OK;
+    };
+    const auto core = std::make_shared<logos::sdk::detail::InstanceCore>(instance, false);
+    logos::sdk::Services svc(core.get());
+    logos::sdk::Invocation inv(svc);
+    PackageManagerUiBackend backend(svc, &pm, nullptr, &intents);
+    const auto after = [&](const auto& change) { told.clear(); change(); return told; };
+    CHECK(after([&] { CHECK(backend.refresh(inv, {}).has_value()); }) == "reset ");
+    CHECK(after([&] { CHECK(backend.refresh(inv, {}).has_value()); }) == "update ");
+    CHECK(after([&] { CHECK(backend.request_install(inv, {.package = "storage-ui"}).has_value()); }) == "update ");
+    auto row = rowNamed(backend, inv, "storage-ui");
+    CHECK(row && row->request_state == 1);
+
+    InstalledPackageInput there;
+    there.name = "storage-ui";
+    there.version = "1.1.0";
+    there.install_type = "user";
+    pm.installed = {there};
+    CHECK(after([&] { if (pm.on_changed) pm.on_changed(); }) == "update ");
+    row = rowNamed(backend, inv, "storage-ui");
+    CHECK(row && row->installed && row->request_state == 0);
+
+    // Fewer rows, and as many again of others: nothing is where it was.
+    CHECK(after([&] { CHECK(backend.set_filter(inv, {.search_text = "storage-module"}).has_value()); }) == "reset ");
+    CHECK(after([&] { CHECK(backend.set_filter(inv, {.search_text = "nothing has this name"}).has_value()); }) == "reset ");
+    CHECK(after([&] { CHECK(backend.refresh(inv, {}).has_value()); }) == "reset ");
+}
+
 // The same package in three catalogues, one of them without a repository's address: what is asked for is the version of the row that was
 // pressed, and its details are that row's.
 void testTheRowThatWasPressed() {
@@ -1067,6 +1111,7 @@ int main(int argc, char** argv) {
     testDoneBeforeItsAnswer();
     testTheSecondClick();
     testTheRowThatWasPressed();
+    testRowsStayWhereTheyAre();
     testSections();
     testConfiguration();
     if (argc >= 2) {

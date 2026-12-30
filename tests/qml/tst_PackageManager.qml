@@ -305,6 +305,21 @@ TestCase {
         compare(backend.called("uninstall"), ["uninstall waku_module"])
     }
 
+    // The backend sends the rows again where they are, as after an install: a press that is under way becomes a click.
+    function test_a_press_outlasts_a_new_list() {
+        const view = makeView(1280)
+        const list = find(view, "pmui.packageList")
+        const row = list.view.itemAtIndex(backend.shown.findIndex(r => r.name === "waku_module"))
+        const trash = find(row, "pmui.rowUninstall")
+        const at = trash.mapToItem(view, trash.width / 2, trash.height / 2)
+        mousePress(view, at.x, at.y)
+        backend.shown.forEach((shown, i) => backend.packages.set(i, shown))
+        backend.packages.revisionChanged()
+        wait(0)
+        mouseRelease(view, at.x, at.y)
+        compare(backend.called("uninstall"), ["uninstall waku_module"])
+    }
+
     // ── Phone ──
 
     // A card per package, grouped by repository; a tap opens its details as
