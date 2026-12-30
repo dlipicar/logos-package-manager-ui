@@ -873,8 +873,7 @@ void testCAbiDlopen(const char* lib_path) {
             return {LOGOS_ERR_NOT_READY, nullptr, nullptr, 0};
         }
         static logos_result_t conn(const logos_runtime_control_binding_t*, const std::uint8_t*,
-                                   std::size_t, const std::uint8_t*, logos_runtime_control_binding_t*,
-                                   std::uint64_t*) {
+                                   std::size_t, const std::uint8_t*, logos_runtime_control_binding_t*) {
             return {LOGOS_ERR_NOT_READY, nullptr, nullptr, 0};
         }
         static void rel(logos_runtime_control_binding_t*) {}
