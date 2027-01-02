@@ -6,11 +6,11 @@
     # (`route_request()`), 128-bit request keys (G339), each method's and event's declaration root for a
     # route's `access` (step12/access-roots af8508c, merged), and the route lease (`RouteLease`, on
     # logos-sdk-common 3686c61: docs/ROUTE-LEASE.md). logos-sdk-common follows it.
-    logos-sdk-cpp.url = "github:logos-co/logos-sdk-cpp/57a920ff827bf640c9af0016dd66e86470f574bc";
+    logos-sdk-cpp.url = "github:logos-co/logos-sdk-cpp/f89ae02fec5881d21b38a349b711fd563779305e";
     logos-sdk-common.follows = "logos-sdk-cpp/logos-sdk-common";
     nixpkgs.follows = "logos-sdk-cpp/nixpkgs";
     logos-core-nim = {
-      url = "github:logos-co/logos-core-nim/2a7994a6f2f0731891ff75cbc48d6e01d647edf9";
+      url = "github:logos-co/logos-core-nim/79721e63b8f2967d923bfa21fed11a4c7e62d386";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
     };
     logos-view-module = {
