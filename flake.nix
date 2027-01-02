@@ -460,6 +460,12 @@ PY
             };
           onWindows = windowsFor { windowsPkgs = pkgs.pkgsCross.ucrt64; };
           buildsForWindows = system == "x86_64-linux";
+          # Each of them is a check too: `nix flake check` on x86_64 Linux says when one does not build. It cannot start the tests.
+          windowsPackages = lib.optionalAttrs buildsForWindows {
+            app-lgx-windows = onWindows.app-lgx;
+            app-lgx-verify-windows = onWindows.app-lgx-verify;
+            tests-windows = onWindows.tests;
+          };
         in
         {
           lib = lib.optionalAttrs buildsForWindows { inherit windowsFor; };
@@ -470,11 +476,7 @@ PY
             default = uiLgx;
             qml-tests = qmlTests;
           }
-          // lib.optionalAttrs buildsForWindows {
-            app-lgx-windows = onWindows.app-lgx;
-            app-lgx-verify-windows = onWindows.app-lgx-verify;
-            tests-windows = onWindows.tests;
-          };
+          // windowsPackages;
           checks = {
             app-lgx-verify = appLgxVerifyCheck;
             lgx = uiLgx;
@@ -482,7 +484,8 @@ PY
             unit-and-contract-tests = unitAndContractTests;
             qml-tests = qmlTestsCheck;
             default = allChecks;
-          };
+          }
+          // windowsPackages;
           devShells.default = pkgs.mkShell {
             packages = [ pkgs.cmake pkgs.ninja logosSdkCpp logosViewModule installerCoreStatic ];
           };
